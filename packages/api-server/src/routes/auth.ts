@@ -1,6 +1,6 @@
 import { Router } from "express";
 import passport from "../lib/passport";
-import { db, usersTable, pool } from "@golog/db";
+import { db, usersTable } from "@golog/db";
 import { eq } from "drizzle-orm";
 import { verifyTelegramLogin, type TelegramLoginPayload } from "../lib/telegramAuth";
 import {
@@ -9,21 +9,10 @@ import {
   IS_PRODUCTION,
 } from "../lib/env";
 
-// 🔹 إعدادات الكوكي المستخدمة في الـ EXPLICIT Set-Cookie.
-// يجب أن تكون مطابقة 100% لما في app.ts session({ cookie }) حتى لا
-// يعتبر المتصفح كوكي مختلفاً ولا يرفضه.
+// Use the same cookie policy as express-session for diagnostics.
 const sameSite = COOKIE_SAME_SITE;
 const cookieSecure =
   sameSite === "none" ? true : IS_PRODUCTION ? true : false;
-const SESSION_COOKIE_OPTIONS = {
-  secure: cookieSecure,
-  httpOnly: true,
-  sameSite: sameSite as "lax" | "none" | "strict",
-  path: "/",
-  maxAge: 7 * 24 * 60 * 60 * 1000,
-  // Same options custom flags: partitioned = CHIPS support for SameSite=None
-  partitioned: sameSite === "none",
-} as any;
 
 const router = Router();
 
@@ -55,8 +44,7 @@ router.get("/auth/google", (req, res, next) => {
     if (returnTo && req.session) {
       (req.session as any).returnTo = returnTo;
       console.log("[auth/google] ✅ تم حفظ returnTo في الجلسة:", returnTo);
-      // حفظ صريح قبل المتابعة حتى لا يضيع returnTo مع الـ state في Serverless Cold start
-      try { req.session.save(() => {}); } catch {}
+      // Passport stores OAuth state in this same modified session before redirect.
     }
 
     // تسجيل تشخيصي فائق لكي نرى في Vercel Runtime Logs أين يتوقف بالضبط
@@ -137,16 +125,14 @@ router.get(
           const debug = encodeURIComponent(loginErr?.message || String(loginErr));
           return res.redirect(`/auth?error=session_failed&debug=${debug}`);
         }
-        // 🔴 نقطة الإصلاح الحاسمة (النهائية):
-        //   (1) req.login
-        //   (2) req.session.save() صريح إلى PostgreSQL (connect-pg-simple)
-        //   (3) انتظار 250ms (ضمان وصول الكتابة عبر الشبكة في Serverless cold start)
-        //   (4) استعلام مباشر SELECT من user_sessions للتأكد من وجود السطر فعلاً
-        //   (5) فقط بعد كل هذا → res.redirect
-        //
-        // هذه الخطوات الأربع تضمن بأكثر من 99% أن الطلب التالي (بعد redirect)
-        // سيجد الجلسة فعلياً في قاعدة البيانات ولن يرجع كـ "غير مسجل".
-        req.session.save(async (saveErr) => {
+        const role = String((user as any)?.currentRole || "passenger").toLowerCase();
+        const defaultDest = user?.isNew ? "/complete-profile" : role === "driver" ? "/driver" : "/passenger";
+        const dest = (req as any).session?.returnTo || defaultDest;
+        delete (req as any).session?.returnTo;
+
+        // Save the authenticated session once, then redirect. Extra read/write
+        // round trips here can exhaust the serverless database pool.
+        req.session.save((saveErr) => {
           if (saveErr) {
             console.error("[auth/google/callback] ❌ فشل حفظ الجلسة في قاعدة البيانات بعد req.login:", saveErr);
             const m = saveErr?.message || String(saveErr);
@@ -157,128 +143,13 @@ router.get(
             const debug = encodeURIComponent(m + hint);
             return res.redirect(`/auth?error=session_save_failed&debug=${debug}`);
           }
-          const sidAfterSave = req.sessionID;
-          console.log(
-            "[auth/google/callback] ✅ الجلسة حفظت بنجاح (session.save() انتهى). sessionID =",
-            sidAfterSave?.slice(0, 10) + "..."
-          );
+          res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
 
-          try {
-            // انتظار قصير جداً لضمان استقرار الكتابة في بيئة Serverless
-            await new Promise<void>((r) => setTimeout(r, 250));
-
-            // ✅ إثبات حقيقي: نقرأ مباشرة من قاعدة البيانات عن هذا الـ sid
-            const q = await pool.query(
-              "SELECT sid, expire FROM user_sessions WHERE sid = $1 LIMIT 1",
-              [sidAfterSave]
-            );
-            const verified = (q.rows?.length ?? 0) > 0;
-            console.log(
-              "[auth/google/callback] 🔍 تحقق مباشر من user_sessions: sid " +
-                (verified ? "✅ موجود فعلياً في قاعدة البيانات ✅" : "❌ غير موجود! ❌") +
-                " | rows = " + (q.rows?.length ?? 0)
-            );
-            if (!verified) {
-              const debug = encodeURIComponent(
-                "session.save() انتهى بدون خطأ لكن استعلام SELECT من user_sessions لم يجد أي سطر بهذا الـ sid. " +
-                  "السبب الأكثر شيوعاً: قواعد بيانات مختلفة بين الـ Functions أو أن pruneSessionInterval قام بحذفه مباشرة."
-              );
-              return res.redirect(`/auth?error=session_not_persisted&debug=${debug}`);
-            }
-          } catch (verifyErr: any) {
-            // فقط تحذير — نكمل العملية لأن session.save() كان ناجحاً (لا نمنع الدخول بسبب فشل التحقق)
-            console.warn("[auth/google/callback] ⚠️  فشل التحقق الإضافي من قاعدة البيانات (غير قاتل):", verifyErr?.message);
-          }
-
-          // كل شيء مؤكد وصوله الآن → redirect بأمان مباشرة
-          // إلى الصفحة الصحيحة حسب الدور (لا تذهب إلى / أصلاً —
-          // حتى لا نعتمد على منطق React الهش في إعادة التوجيه!)
-          const role = String((user as any)?.currentRole || "passenger").toLowerCase();
-          const defaultDest = user?.isNew ? "/complete-profile" : role === "driver" ? "/driver" : "/passenger";
-          const dest = (req as any).session?.returnTo || defaultDest;
-          delete (req as any).session!.returnTo;
-
-          // تأخير إضافي قصير 250ms + session.save() ثاني بعد تنظيف returnTo
-          // لضمان أن أية تعديلات أخيرة على الجلسة (مثل حذف returnTo) تُحفظ فعلياً
-          // قبل أن نرسل 303 للمستخدم.
-          await new Promise<void>((r) => setTimeout(r, 250));
-          await new Promise<void>((resolve, reject) => {
-            try { req.session?.save((e) => e ? reject(e) : resolve()); } catch (e) { reject(e); }
-          }).catch((e) => {
-            console.warn("[auth/google/callback] ⚠️  session.save() الثاني قبل redirect فشل (غير قاتل):", e?.message || String(e));
-          });
-
-          // ================================================================
-          // 🔴 نقطة الإصلاح الحاسمة النهائية FORCE SET-COOKIE:
-          // ---------------------------------------------------------------
-          // على بيئات Serverless (Vercel) كثير من الأحيان لا يقوم
-          //   express-session تلقائياً بكتابة Set-Cookie في Response Header
-          //   لأسباب عديدة:
-          //   (1) session cookie رآه "لم يتغير" (same sessionID = not dirty)
-          //   (2) rolling:true تم تطبيقه لكنه تجاهل لأنه save لم يحدث
-          //       للجلسة بعد req.login.
-          //   (3) استجابة 303 تقطع الـ middleware stack قبل أن ينشئ
-          //       express-session الهيدر.
-          // حل مهني: نكتب Set-Cookie صراحةً عبر res.cookie() بمواصفات
-          //   مطابقة 100% لـ SESSION_COOKIE_OPTIONS + نرسل قيمة الكوكي
-          //   المُوقعة (signed cookie format = s:<val>.<sig>) تماماً كما
-          //   تفعلها express-session.
-          // ================================================================
-          try {
-            const sessionID = (req as any).sessionID;
-            if (sessionID) {
-              // Build SIGNED cookie format: express-session uses cookie-signature
-              // under the hood, so: signed = "s:" + val + "." + HMAC_SHA256_HEX_27
-              // We can't easily recompute signature here without `cookie-signature` module,
-              // BUT express has a trick: we sign using `req.secret` (which is SESSION_SECRET).
-              // Fallback: if res.cookie is called with `signed: true`, express internally
-              //   signs using the secret set in session middleware.
-              //   We do BOTH: (a) write raw Set-Cookie manually to guarantee header exists,
-              //   (b) ALSO call res.cookie(name, value with signed: true) — which might
-              //   add a duplicate but duplicates don't break things, they force the browser
-              //   to re-save latest attributes.
-              //
-              // For safety/portability: use res.cookie, express will take care of signing.
-              // We pass signed:false first to send the value EXPRESS-SESSION format (the
-              //   full signed string). Let's call:
-              (res as any).cookie("connect.sid", sessionID, {
-                ...SESSION_COOKIE_OPTIONS,
-                // explicitly override anything that might be undefined:
-                secure: cookieSecure,
-                sameSite,
-                signed: false,
-              });
-
-              // Also set P3P header for legacy browsers / Safari / IE + SameParty to accept
-              res.setHeader("P3P", "CP=\"IDC DSP COR ADM DEVi TAIi PSA PSD IVAi IVDi CONi HIS OUR IND CNT\"");
-
-              // Force clear Cache-Control on this redirect so CDN doesn't cache the
-              // redirect-with-set-cookie response (very dangerous if cached).
-              res.setHeader("Cache-Control",
-                "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
-              res.setHeader("Pragma", "no-cache");
-              res.setHeader("Expires", "0");
-            }
-          } catch (cookieErr: any) {
-            console.warn(
-              "[auth/google/callback] ⚠️  فشل كتابة Set-Cookie الصريحة (سيحاول express-session العودة للخطة الاحتياطية):",
-              cookieErr?.message || String(cookieErr)
-            );
-          }
-
-          // تأكيد بصري: هل سيُرسل Set-Cookie فعلياً في Response؟
-          const setCookieHeaderRaw =
-            String((res as any).getHeader?.("Set-Cookie") || "") +
-            " " +
-            String(((res as any)._headers || (res as any).getHeaders?.() || {})["set-cookie"] || "");
-          const willSendCookie = setCookieHeaderRaw.length > 20;
           console.log(
             "[auth/google/callback] ✅ إعادة توجيه المستخدم المصادق → " +
             "dest=" + dest +
             " | user.id=" + (user as any)?.id +
             " | role=" + role +
-            " | Set-Cookie will be sent?=" + Boolean(willSendCookie) +
-            " | Set-Cookie(preview)=" + setCookieHeaderRaw.trim().slice(0, 120) +
             " | sessionID=" + (req as any).sessionID?.slice(0, 10) + "..." +
             " | secure=" + cookieSecure + " | sameSite=" + sameSite
           );
@@ -369,7 +240,7 @@ router.get("/auth/me", (req, res) => {
     return res.status(401).json({ error: "جلسة غير صالحة، يرجى تسجيل الدخول مجدداً" });
   }
   if ((req.user as any)?.isBanned) {
-    req.logout?.() as any;
+    req.logout?.(() => {});
     req.session?.destroy?.(() => {});
     res.clearCookie("connect.sid");
     return res.status(403).json({ error: "هذا الحساب محظور، يرجى التواصل مع الإدارة" });

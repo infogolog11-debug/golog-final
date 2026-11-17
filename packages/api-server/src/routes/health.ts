@@ -709,7 +709,7 @@ router.get("/debug/full-report", async (req, res) => {
       "SELECT COUNT(*)::int AS c FROM information_schema.tables WHERE table_schema = 'public'"
     );
     tablesCount = r.rows?.[0]?.c ?? 0;
-    dbOK = tablesCount > 0;
+    dbOK = tablesCount !== null && tablesCount > 0;
     try { sessionsRows = (await pool.query("SELECT COUNT(*)::int AS c FROM user_sessions")).rows[0].c ?? 0; } catch { sessionsRows = -1; }
     try { usersRows = (await pool.query("SELECT COUNT(*)::int AS c FROM users")).rows[0].c ?? 0; } catch { usersRows = -1; }
   } catch (e: any) {

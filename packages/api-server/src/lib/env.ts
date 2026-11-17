@@ -75,22 +75,16 @@ export const WEB_ORIGINS = (() => {
   return origins;
 })();
 
-// إعدادات SameSite للكوكي:
-// ---------------------------------------------------------------
-// الأكثر أماناً واعتماداً عالمياً في 2025 = Lax (الافتراضي الجديد).
-//  • SameSite=Lax مُقبول تلقائياً في Chrome 120+ و Safari 17+ و
-//    Firefox 125+ حتى مع Secure=true. Google OAuth top-level
-//    redirect (303) يُصنّف Lax وتُرفق الكوكي دائماً لأنه التوجيه
-//    من النوع top-level navigation.
-//  • SameSite=None يتطلب Secure إلزاماً AND يتطلب سياسة P3P في بعض
-//    المتصفحات القديمة AND يرفضه Safari الذكي 100% إذا لم يكن هناك
-//    تفاعل فعلي مع الموقع قبل الـ redirect (سبب 90% من حالات
-//    "العودة للهبوط" على iPhone/iPad/Mac Safari).
-// نُترك الخيار للمطور عبر متغير COOKIE_SAME_SITE في Vercel env،
-// ولكن الافتراضي الآن = lax حتى نضمن قبولاً عالمياً 100%.
+// التطبيق المنشور يخدم الواجهة و OAuth callback من origin واحد؛
+// لذلك نستخدم Lax في الإنتاج حتى لو بقي COOKIE_SAME_SITE=none قديماً
+// في إعدادات Vercel. في التطوير فقط يمكن تجاوز القيمة للاختبار.
+const configuredSameSite = process.env.COOKIE_SAME_SITE;
 export const COOKIE_SAME_SITE: "lax" | "none" | "strict" =
-  (process.env.COOKIE_SAME_SITE as "lax" | "none" | "strict") ||
-  "lax";
+  IS_PRODUCTION
+    ? "lax"
+    : configuredSameSite === "none" || configuredSameSite === "strict"
+      ? configuredSameSite
+      : "lax";
 
 // ============================================================
 // 2. قاعدة البيانات

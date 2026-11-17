@@ -19,9 +19,11 @@ const isLocal =
 export const pool = new Pool({
   connectionString: DATABASE_URL || undefined,
   ssl: isLocal ? false : { rejectUnauthorized: false },
-  max: process.env.NODE_ENV === "production" ? 12 : 4,
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 10_000,
+  // Serverless instances scale horizontally; a large per-instance pool
+  // can exhaust the provider's connection limit during concurrent cold starts.
+  max: process.env.VERCEL ? 2 : process.env.NODE_ENV === "production" ? 12 : 4,
+  idleTimeoutMillis: process.env.VERCEL ? 10_000 : 30_000,
+  connectionTimeoutMillis: 15_000,
 });
 
 export const db = drizzle(pool, { schema });

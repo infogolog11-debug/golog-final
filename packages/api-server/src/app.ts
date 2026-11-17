@@ -140,17 +140,12 @@ app.use(
       },
     }),
     secret: SESSION_SECRET,
-    // 🔴 IMPORTANT (Serverless-specific):
-    //   saveUninitialized: TRUE = أنشئ سجل جلسة فارغة حتى لو لم
-    //   يكن المستخدم مسجلاً. هذا ضروري لكي يُحفظ OAuth state في
-    //   الجلسة قبل إعادة التوجيه إلى Google. بدون هذا:
-    //   • passport.authenticate("google") تكتب state في الجلسة
-    //   • لكن store لا يُنشئ سجل جديداً (saveUninitialized=false)
-    //   • عند العودة من Google → الـ Function يقرأ جلسة فارغة
-    //   → state mismatch → فشل صامت يعيد للهبوط.
-    resave: true,
-    saveUninitialized: true,
-    rolling: true,
+    // Passport يضيف OAuth state إلى الجلسة، فيحفظها express-session
+    // حتى مع saveUninitialized=false. عدم إعادة حفظ الجلسات غير المعدلة
+    // يقلل ضغط الاتصالات على PostgreSQL من وظائف Vercel المتوازية.
+    resave: false,
+    saveUninitialized: false,
+    rolling: false,
     name: "connect.sid",
     // تأكدنا من السرية: genid دائماً تولّد أرقام عشوائية قوية 32 بايت (64 هكس)
     // بدلاً من الافتراضي (uid-safe 24 بايت) لرفع مستوى الأمان.
@@ -189,10 +184,6 @@ app.use(
       // path = "/" ضروري حتى تشارك الكوكي في كل مسارات التطبيق.
       path: "/",
       maxAge: 7 * 24 * 60 * 60 * 1000,
-      // SameSite Party غير مدعوم عالمياً بعد؛ لكن خيار partitioned
-      // (CHIPS) مهم لمستقبل SameSite=None في Chrome 127+.
-      // نضيفه كـ custom flag إذا كان يدعمه المتصفح.
-      partitioned: sameSite === "none",
     } as any,
   }),
 );
