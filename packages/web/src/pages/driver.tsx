@@ -605,11 +605,21 @@ function ParcelsTab() {
 }
 
 export default function DriverPage() {
-  const { data: user } = useGetMe();
+  const { data: user, isLoading } = useGetMe();
   const [, setLocation] = useLocation();
   const [showForm, setShowForm] = useState(false);
 
-  if (user?.currentRole !== "driver") {
+  // حماية من الفلاش: أثناء تحميل بيانات المستخدم الأولية يكون user = undefined
+  // ولولا هذا الشرط لظهرت شاشة "أنت في وضع الراكب" خطأً لسائقي النظام.
+  if (isLoading || !user) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <Spinner className="w-8 h-8 text-primary" />
+      </div>
+    );
+  }
+
+  if (user.currentRole !== "driver") {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] space-y-4">
         <h2 className="text-2xl font-bold">أنت حالياً في وضع الراكب</h2>

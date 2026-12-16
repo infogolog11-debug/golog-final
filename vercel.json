@@ -24,6 +24,6 @@
     { "source": "/api/:path*",                      "destination": "/api/catch_all" },
     { "source": "/_vercel/:path*",                 "destination": "/_vercel/:path*" },
     { "source": "/(.*\\.(?:css|js|mjs|cjs|map|png|jpg|jpeg|gif|webp|avif|svg|ico|woff2?|woff|ttf|otf|eot|json|txt|xml|webmanifest|html)$)", "destination": "/$1" },
-    { "source": "/(.*)",                            "destination": "/index.html" }
+    { "source": "/((?!assets/|.*\\.[A-Za-z0-9]+$).*)", "destination": "/" }
   ]
 }
