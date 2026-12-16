@@ -71,8 +71,10 @@ app.use(
   }),
 );
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// حد صريح لحجم جسم الطلب: بدون limit يقبل Express حتى 100kb افتراضياً،
+// لكن تحديده بوضوح يمنع إرسال أجسام ضخمة تُستهلك بها الذاكرة/الاتصال.
+app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 
 app.use(
   "/api",

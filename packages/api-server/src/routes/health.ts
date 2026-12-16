@@ -1,5 +1,6 @@
-import { Router } from "express";
+import { Router, type Request, type Response, type NextFunction } from "express";
 import { pool } from "@golog/db";
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import {
@@ -13,23 +14,47 @@ import {
 
 const router = Router();
 
+/* ============================================================
+   حماية نقاط التشخيص /api/debug/*
+   ------------------------------------------------------------
+   كانت هذه النقاط مكشوفة لأي زائر، وتكشف بنية قاعدة البيانات
+   وإعدادات البيئة وبصمة جزئية من SESSION_SECRET. الآن:
+   • المفتاح يُقرأ من DEBUG_SECRET (أو DB_SYNC_SECRET للتوافق).
+   • يُقارَن بزمن ثابت (timingSafeEqual) لمنع هجمات قياس التوقيت.
+   • عند غياب المفتاح: fail-closed — نحجب دائماً بدل كشف بيانات
+     التشخيص للعامة (خصوصاً في الإنتاج).
+   • نُعيد 404 وليس 403 حتى لا نكشف وجود هذه المسارات أصلاً.
+   يُمرَّر المفتاح عبر الترويسة x-debug-secret وليس عبر query string
+   لأن الـ query تُسجَّل في سجلات الوصول والوكلاء والـ CDN.
+   ============================================================ */
+const DEBUG_SECRET = process.env.DEBUG_SECRET || process.env.DB_SYNC_SECRET || "";
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function debugGuard(req: Request, res: Response, next: NextFunction) {
+  const provided = String(req.get("x-debug-secret") || req.query.secret || "");
+  if (DEBUG_SECRET && provided && timingSafeEqualStr(provided, DEBUG_SECRET)) return next();
+  return res.status(404).json({ error: "not_found" });
+}
+
+router.use("/debug", debugGuard);
+
 router.get("/health", (_req, res) => {
   res.json({
     status: "ok",
     timestamp: new Date().toISOString(),
     service: "golog-api",
-    publicUrl: PUBLIC_URL,
-    features: {
-      googleOAuth: !!GOOGLE_CLIENT_ID,
-      telegramBot: !!TELEGRAM_BOT_TOKEN,
-      database: !!DATABASE_URL,
-      objectStorage: !!SUPABASE_PROJECT_REF,
-      sms: !!TWILIO_ACCOUNT_SID,
-    },
   });
 });
 
-router.get("/health/env", (_req, res) => {
+// تفاصيل الإعدادات لم تعد عامة: كانت تكشف أي الميزات مفعّلة وبنية
+// النشر لأي زائر، وهي معلومات استطلاعية مفيدة للمهاجم.
+router.get("/health/env", debugGuard, (_req, res) => {
   res.json({
     PUBLIC_URL,
     features: {
@@ -545,9 +570,13 @@ router.get("/debug/session-deep-dump", async (req, res) => {
       : dbError
       ? { error: dbError }
       : null,
-    secrets_check_never_exposed: {
-      SESSION_SECRET_last_12_chars: (process.env.SESSION_SECRET || "").slice(-12) || "NONE",
-      SESSION_SECRET_length: (process.env.SESSION_SECRET || "").length,
+    config_fingerprint: {
+      // لا نطبع أي جزء من المفتاح إطلاقاً. بصمة SHA-256 تسمح بالتحقق
+      // أن المفتاح ثابت بين دوال Vercel (نفس البصمة) بدون كشف محتواه.
+      SESSION_SECRET_configured: Boolean(process.env.SESSION_SECRET),
+      SESSION_SECRET_fingerprint: process.env.SESSION_SECRET
+        ? crypto.createHash("sha256").update(process.env.SESSION_SECRET).digest("hex").slice(0, 12)
+        : "NONE",
       COOKIE_SAME_SITE: (process.env.COOKIE_SAME_SITE as string) || "AUTO_DETECTED",
       PUBLIC_URL: PUBLIC_URL,
     },

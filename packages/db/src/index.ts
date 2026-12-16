@@ -24,6 +24,13 @@ export const pool = new Pool({
   max: process.env.VERCEL ? 2 : process.env.NODE_ENV === "production" ? 12 : 4,
   idleTimeoutMillis: process.env.VERCEL ? 10_000 : 30_000,
   connectionTimeoutMillis: 15_000,
+  // مهلات على مستوى الخادم والعميل: أي استعلام يتجاوز 15 ثانية يُلغى
+  // بدل أن يعلّق دالة Vercel حتى انتهاء مهلتها ويستهلك اتصالاً من المجمّع.
+  // ولو بقيت معاملة مفتوحة بلا عمل (idle in transaction) نغلقها تلقائياً
+  // حتى لا تحتجز قفلاً على صفوف الجدول لبقية الجلسات.
+  statement_timeout: 15_000,
+  query_timeout: 15_000,
+  idle_in_transaction_session_timeout: 15_000,
 });
 
 export const db = drizzle(pool, { schema });

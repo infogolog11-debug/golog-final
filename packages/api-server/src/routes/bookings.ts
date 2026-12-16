@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { db, bookingsTable, tripsTable, usersTable, insertBookingSchema } from "@golog/db";
-import { eq, and } from "drizzle-orm";
+import { eq, and, gte, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { requireAuth } from "../middlewares/requireAuth";
 import { generateOtp } from "../lib/otp";
@@ -68,14 +68,39 @@ router.post("/bookings/:id/accept", requireAuth, async (req, res) => {
 
   const otpCode = generateOtp();
 
-  await db.transaction(async (tx) => {
-    await tx.update(bookingsTable).set({ status: "confirmed", otpCode }).where(eq(bookingsTable.id, bookingId));
-    const newAvailable = trip.availableSeats - booking.seatsBooked;
-    await tx
-      .update(tripsTable)
-      .set({ availableSeats: newAvailable, status: newAvailable === 0 ? "full" : trip.status })
-      .where(eq(tripsTable.id, trip.id));
-  });
+  // الخصم يتم داخل جملة UPDATE واحدة بشرط availableSeats >= المطلوب، فلا
+  // يمكن لحجزين متزامنين أن يبيعا نفس المقعد: الطلب الثاني لا يجد صفاً
+  // مطابقاً فيفشل وتُلغى معاملته. سابقاً كان الفحص يحدث خارج المعاملة
+  // بقيمة مقروءة مسبقاً، فكانت كتابتان متزامنتان تُلغي إحداهما الأخرى
+  // وتبقى المقاعد غير منقوصة = بيع زائد.
+  try {
+    await db.transaction(async (tx) => {
+      // قفل منطقي: لا يُعالَج نفس الحجز مرتين حتى لو وصلا معاً.
+      const claimedBooking = await tx
+        .update(bookingsTable)
+        .set({ status: "confirmed", otpCode })
+        .where(and(eq(bookingsTable.id, bookingId), eq(bookingsTable.status, "pending")))
+        .returning({ id: bookingsTable.id });
+      if (claimedBooking.length === 0) throw new Error("BOOKING_NOT_PENDING");
+
+      const claimedSeats = await tx
+        .update(tripsTable)
+        .set({ availableSeats: sql`${tripsTable.availableSeats} - ${booking.seatsBooked}` })
+        .where(and(eq(tripsTable.id, trip.id), gte(tripsTable.availableSeats, booking.seatsBooked)))
+        .returning({ availableSeats: tripsTable.availableSeats });
+      if (claimedSeats.length === 0) throw new Error("SEATS_UNAVAILABLE");
+
+      const seatsAfter = claimedSeats[0].availableSeats;
+      if (seatsAfter === 0) {
+        await tx.update(tripsTable).set({ status: "full" }).where(eq(tripsTable.id, trip.id));
+      }
+    });
+  } catch (err: unknown) {
+    const code = err instanceof Error ? err.message : "";
+    if (code === "SEATS_UNAVAILABLE") return res.status(409).json({ error: "المقاعد لم تعد متاحة" });
+    if (code === "BOOKING_NOT_PENDING") return res.status(409).json({ error: "تمت معالجة هذا الحجز مسبقاً" });
+    throw err;
+  }
 
   await createNotification({
     userId: booking.passengerId,
@@ -149,8 +174,14 @@ router.post("/bookings/:id/confirm-otp", requireAuth, async (req, res) => {
   }
 
   if (booking.otpCode !== otpCode) {
-    const attempts = booking.otpAttempts + 1;
-    await db.update(bookingsTable).set({ otpAttempts: attempts }).where(eq(bookingsTable.id, bookingId));
+    // زيادة ذرّية: المحاولات المتزامنة كانت تُقرأ بنفس القيمة فتُحتسب
+    // محاولة واحدة، ما يسمح بتجربة رموز أكثر من الحد المسموح فعلياً.
+    const [bumped] = await db
+      .update(bookingsTable)
+      .set({ otpAttempts: sql`${bookingsTable.otpAttempts} + 1` })
+      .where(eq(bookingsTable.id, bookingId))
+      .returning({ otpAttempts: bookingsTable.otpAttempts });
+    const attempts = bumped?.otpAttempts ?? booking.otpAttempts + 1;
     const remaining = MAX_OTP_ATTEMPTS - attempts;
     return res.status(400).json({
       error: remaining > 0 ? "رمز اللقاء غير صحيح — تبقّى " + remaining + " محاولات" : "رمز اللقاء غير صحيح — تم تجاوز الحد المسموح من المحاولات",
@@ -188,16 +219,27 @@ router.post("/bookings/:id/cancel", requireAuth, async (req, res) => {
   }
 
   await db.transaction(async (tx) => {
-    await tx
+    // الإلغاء ذرّي ومشروط: إلغاء مكرر (نقرة مزدوجة أو طلبان متوازيان) لن
+    // يُعيد المقاعد مرتين فيتضخّم العدد المتاح فوق سعة الرحلة الحقيقية.
+    const cancelled = await tx
       .update(bookingsTable)
       .set({ status: "cancelled", cancelReason: reason })
-      .where(eq(bookingsTable.id, bookingId));
+      .where(and(eq(bookingsTable.id, bookingId), inArray(bookingsTable.status, ["pending", "confirmed"])))
+      .returning({ id: bookingsTable.id });
+    if (cancelled.length === 0) return;
 
     if (booking.status === "confirmed") {
-      await tx
+      // زيادة ذرّية داخل قاعدة البيانات بدل القراءة ثم الكتابة (ACTIVE/فقدان تحديثات).
+      const [restored] = await tx
         .update(tripsTable)
-        .set({ availableSeats: trip.availableSeats + booking.seatsBooked, status: "active" })
-        .where(eq(tripsTable.id, trip.id));
+        .set({ availableSeats: sql`${tripsTable.availableSeats} + ${booking.seatsBooked}` })
+        .where(eq(tripsTable.id, trip.id))
+        .returning({ availableSeats: tripsTable.availableSeats, status: tripsTable.status });
+      // نُعيد الرحلة إلى "active" فقط إن كانت ممتلئة، حتى لا نُحيي بالخطأ
+      // رحلة ملغاة أو مكتملة.
+      if (restored && restored.availableSeats > 0 && restored.status === "full") {
+        await tx.update(tripsTable).set({ status: "active" }).where(eq(tripsTable.id, trip.id));
+      }
     }
   });
 
