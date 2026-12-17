@@ -1,6 +1,6 @@
 import { Router } from "express";
 import passport from "../lib/passport";
-import { db, usersTable } from "@golog/db";
+import { db, usersTable, pool } from "@golog/db";
 import { eq } from "drizzle-orm";
 import { verifyTelegramLogin, type TelegramLoginPayload } from "../lib/telegramAuth";
 import {
@@ -15,6 +15,38 @@ const cookieSecure =
   sameSite === "none" ? true : IS_PRODUCTION ? true : false;
 
 const router = Router();
+
+// ============================================================
+// 🩺 نظام تشخيص مصادقة مكتوب في قاعدة البيانات (auth_diag_log)
+// الهدف: لا يمكننا قراءة Vercel Runtime Logs من بيئتنا، لذلك نُسجّل
+// كل مرحلة من تدفق OAuth في جدول قابل للقراءة مباشرة. هذا الكود
+// محصّن بالكامل بـ try/catch + CREATE TABLE IF NOT EXISTS حتى لا
+// يكسر تسجيل الدخول تحت أي ظرف.
+// ============================================================
+let diagTableReady = false;
+async function diagLog(stage: string, req: any, detail: Record<string, any> = {}) {
+  try {
+    if (!pool) return;
+    if (!diagTableReady) {
+      await pool.query(
+        "CREATE TABLE IF NOT EXISTS auth_diag_log (" +
+        "id serial primary key, ts timestamptz not null default now(), " +
+        "stage text, sid text, user_id int, has_cookie boolean, detail jsonb)"
+      );
+      diagTableReady = true;
+    }
+    const cookieHeader = String(req?.headers?.cookie || "");
+    const hasCookie = /(?:^|;\s*)connect\.sid\s*=/.test(cookieHeader);
+    const sid = (req as any)?.sessionID ? String((req as any).sessionID).slice(0, 20) : null;
+    const uid = typeof (req?.user as any)?.id === "number" ? (req.user as any).id : null;
+    await pool.query(
+      "INSERT INTO auth_diag_log (stage, sid, user_id, has_cookie, detail) VALUES ($1,$2,$3,$4,$5)",
+      [stage, sid, uid, hasCookie, JSON.stringify(detail).slice(0, 2000)]
+    );
+  } catch (e) {
+    console.error("[auth-diag] فشل التسجيل التشخيصي (تم تجاهله):", (e as Error)?.message);
+  }
+}
 
 // --- Google OAuth ---
 router.get("/auth/google", (req, res, next) => {
@@ -52,6 +84,12 @@ router.get("/auth/google", (req, res, next) => {
     console.log("[auth/google] ✅ STEP 2/4: req.session موجودة؟", typeof req.session === "object" && req.session !== null);
     console.log("[auth/google] ✅ STEP 3/4: GOOGLE_CLIENT_ID مُعَرَّف =", GOOGLE_CLIENT_ID.slice(0, 8) + "...");
     console.log("[auth/google] ✅ STEP 4/4: ندعو passport.authenticate الآن — إذا توقف عند هنا → المشكلة في حفظ الـ state داخل الجلسة.");
+    void diagLog("google_start", req, {
+      returnTo: returnTo,
+      sessionKeys: req.session ? Object.keys(req.session) : null,
+      ua: String(req.headers["user-agent"] || "").slice(0, 120),
+      referer: String(req.headers.referer || "").slice(0, 160),
+    });
 
     // مصيدة الأخطاء الحقيقية: بدلاً من أن يمرر passport الخطأ للـ global handler بصمت
     // نعالجه هنا مع تسجيل كل تفاصيله وإرجاعها للمستخدم عبر debug query
@@ -106,7 +144,20 @@ router.get("/auth/google", (req, res, next) => {
 router.get(
   "/auth/google/callback",
   (req, res, next) => {
+    void diagLog("callback_enter", req, {
+      query: { code: Boolean(req.query.code), state: Boolean(req.query.state), error: req.query.error || null },
+      sessionKeys: req.session ? Object.keys(req.session) : null,
+      sessionHasPassport: Boolean((req.session as any)?.passport),
+      returnTo: (req.session as any)?.returnTo ?? null,
+      ua: String(req.headers["user-agent"] || "").slice(0, 120),
+    });
     passport.authenticate("google", (err: Error | null, user: any, info: any) => {
+      void diagLog("callback_result", req, {
+        err: err ? (err.message || String(err)) : null,
+        hasUser: Boolean(user),
+        userId: user?.id ?? null,
+        info: info ? JSON.stringify(info).slice(0, 300) : null,
+      });
       if (err) {
         console.error("[auth/google/callback] خطأ في المصادقة (err):", err);
         console.error("[auth/google/callback] err.stack:", err?.stack);
@@ -145,6 +196,13 @@ router.get(
           }
           res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
 
+          void diagLog("callback_success", req, {
+            dest: dest,
+            userId: (user as any)?.id ?? null,
+            role: role,
+            sessionKeysAfterLogin: req.session ? Object.keys(req.session) : null,
+            sessionPassportUser: (req.session as any)?.passport?.user ?? null,
+          });
           console.log(
             "[auth/google/callback] ✅ إعادة توجيه المستخدم المصادق → " +
             "dest=" + dest +
@@ -226,6 +284,14 @@ router.get("/auth/me", (req, res) => {
     "  req.user.isBanned            = " + String(user?.isBanned ?? "N/A") + "\n" +
     "========================================"
   );
+  void diagLog("me", req, {
+    authed,
+    hasCookie: hasConnectSidCookie,
+    sessionKeys: req.session ? Object.keys(req.session) : null,
+    sessionPassportUser: (req.session as any)?.passport?.user ?? null,
+    userId: (req.user as any)?.id ?? null,
+    referer: String(req.headers.referer || "").slice(0, 120),
+  });
   if (!authed) {
     console.warn("[auth/me] ⚠️  المستخدم ليس مصادقاً (401). الأسباب الأكثر شيوعاً:\n" +
       "  1) لم يصل كوكي connect.sid في الطلب (تأكد من SameSite=None + Secure + trust proxy=true)\n" +
