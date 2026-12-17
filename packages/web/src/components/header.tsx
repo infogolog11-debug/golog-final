@@ -1,8 +1,9 @@
 import { Link, useLocation } from "wouter";
-import { useSwitchRole } from "@/lib/queries";
+import { useQueryClient } from "@tanstack/react-query";
+import { useSwitchRole, useLogout } from "@/lib/queries";
 import type { User } from "@/lib/types";
 import { Button } from "./ui/button";
-import { Car, User as UserIcon } from "lucide-react";
+import { Car, User as UserIcon, LogOut } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 /**
@@ -13,8 +14,25 @@ import { useToast } from "@/hooks/use-toast";
 export function Header({ user }: { user: User }) {
   const [, setLocation] = useLocation();
   const switchRole = useSwitchRole();
+  const logout = useLogout();
+  const queryClient = useQueryClient();
   const { toast } = useToast();
   const isDriver = user.currentRole === "driver";
+
+  // زر الخروج في الزاوية العليا — يوفّر عناء التنقّل إلى صفحة "حسابي".
+  const handleLogout = () => {
+    if (logout.isPending) return;
+    logout.mutate(undefined, {
+      onSuccess: () => {
+        queryClient.removeQueries();
+        setLocation("/auth");
+      },
+      onError: () => {
+        queryClient.removeQueries();
+        setLocation("/auth");
+      },
+    });
+  };
 
   const handleSwitchRole = () => {
     if (switchRole.isPending) return;
@@ -69,27 +87,45 @@ export function Header({ user }: { user: User }) {
           Golog
         </Link>
 
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={handleSwitchRole}
-          className="gap-2"
-          disabled={switchRole.isPending}
-        >
-          {switchRole.isPending ? (
-            <span className="inline-block w-4 h-4 border-2 border-current border-r-transparent rounded-full animate-spin" />
-          ) : isDriver ? (
-            <>
-              <UserIcon className="h-4 w-4" />
-              <span>وضع الراكب</span>
-            </>
-          ) : (
-            <>
-              <Car className="h-4 w-4" />
-              <span>وضع السائق</span>
-            </>
-          )}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleSwitchRole}
+            className="gap-2"
+            disabled={switchRole.isPending}
+          >
+            {switchRole.isPending ? (
+              <span className="inline-block w-4 h-4 border-2 border-current border-r-transparent rounded-full animate-spin" />
+            ) : isDriver ? (
+              <>
+                <UserIcon className="h-4 w-4" />
+                <span>وضع الراكب</span>
+              </>
+            ) : (
+              <>
+                <Car className="h-4 w-4" />
+                <span>وضع السائق</span>
+              </>
+            )}
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={handleLogout}
+            disabled={logout.isPending}
+            aria-label="تسجيل الخروج"
+            title="تسجيل الخروج"
+            className="text-muted-foreground hover:text-destructive"
+          >
+            {logout.isPending ? (
+              <span className="inline-block w-4 h-4 border-2 border-current border-r-transparent rounded-full animate-spin" />
+            ) : (
+              <LogOut className="h-5 w-5" />
+            )}
+          </Button>
+        </div>
       </div>
     </header>
   );
