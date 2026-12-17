@@ -45,7 +45,8 @@ export default function AuthPage() {
     setDiagnosisLoading(true);
     setDiagnosisError("");
     try {
-      const r = await api.get<any>("/debug/full-report", { timeout: 12000 });
+      // نقطة تشخيص عامة آمنة (بلا أسرار) — انظر packages/api-server/src/routes/health.ts
+      const r = await api.get<any>("/health/diag");
       setDiagnosisData(r);
     } catch (e: any) {
       setDiagnosisError(

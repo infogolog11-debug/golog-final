@@ -52,6 +52,88 @@ router.get("/health", (_req, res) => {
   });
 });
 
+/* ============================================================
+   🩺 نقطة تشخيص عامة **آمنة** (بلا أي أسرار) — /api/health/diag
+   ------------------------------------------------------------
+   يُستخدمها زر "الفحص الذاتي" في صفحة الدخول. غرضها: إجابة
+   "أين تتوقف الطبقة؟" بدون كشف أي بيانات حساسة:
+     • لا بصمات مفاتيح ولا قيمها، ولا أسماء جداول، ولا أعداد سجلات،
+       ولا تفاصيل أخطاء داخلية خام.
+   (النسخة القديمة /api/debug/full-report تبقى محمية بالسر لأنها
+    تكشف بنية أعمق — انظر debugGuard بالأسفل.)
+   ============================================================ */
+router.get("/health/diag", async (req, res) => {
+  const critical: { name: string; ok: boolean; value: string; detail?: string }[] = [];
+
+  const googleOk = !!GOOGLE_CLIENT_ID;
+  critical.push({
+    name: "تسجيل الدخول عبر Google مُفعَّل؟",
+    ok: googleOk,
+    value: googleOk ? "✅ نعم" : "❌ لا",
+    detail: googleOk ? undefined : "GOOGLE_CLIENT_ID غير مُعرَّف في إعدادات الخادم.",
+  });
+
+  let dbOk = false;
+  try {
+    await pool.query("SELECT 1");
+    dbOk = true;
+  } catch {
+    /* لا نكشف تفاصيل الخطأ الداخلية */
+  }
+  critical.push({
+    name: "الاتصال بقاعدة البيانات يعمل؟",
+    ok: dbOk,
+    value: dbOk ? "✅ نعم" : "❌ لا",
+    detail: dbOk ? undefined : "تعذّر الوصول لقاعدة البيانات من الخادم.",
+  });
+
+  const hasSid = /(?:^|;\s*)connect\.sid\s*=/.test(String(req.headers.cookie || ""));
+  critical.push({
+    name: "كوكي الجلسة (connect.sid) وصل في هذا الطلب؟",
+    ok: hasSid,
+    value: hasSid ? "✅ نعم" : "❌ لا",
+    detail: hasSid
+      ? "الكوكي سليمة ومُرسَلة."
+      : "لم تصل الكوكي — قد يكون المتصفح يحجبها، أو لم تسجّل الدخول بعد.",
+  });
+
+  const botUsername =
+    process.env.TELEGRAM_BOT_USERNAME || process.env.VITE_TELEGRAM_BOT_USERNAME || "";
+  critical.push({
+    name: "بوت تيليجرام (للدخول عبر تيليجرام)",
+    ok: !!botUsername,
+    value: botUsername || "غير مُعرَّف",
+    detail:
+      "إن ظهرت رسالة 'Bot domain invalid' فوق زر تيليجرام فهي إعداد دومين يدوي في BotFather (أمر /setdomain) وليست خطأً في الكود.",
+  });
+
+  // فحص إعلامي (ليس فشلاً): مجرد عرض لحالة الدخول الحالية.
+  const authed = Boolean((req as any).isAuthenticated?.());
+  const u: any = (req as any).user;
+  const informational = [
+    {
+      name: "هل أنت مسجّل الدخول الآن؟",
+      ok: authed,
+      value: authed ? "✅ نعم" : "ℹ️ لا (طبيعي قبل تسجيل الدخول)",
+      detail: authed
+        ? `الحساب: ${u?.email || u?.name || ""} (${u?.currentRole === "driver" ? "سائق" : "راكب"})`
+        : "لا توجد جلسة صالحة حاليًا — هذا متوقع ما دمت لم تسجّل الدخول بعد.",
+    },
+  ];
+
+  const failed = critical.filter((c) => !c.ok);
+  res.json({
+    ok: failed.length === 0,
+    summary:
+      failed.length === 0
+        ? "✅ كل الفحوصات الأساسية سليمة — إن استمر فشل الدخول جرّب نافذة تصفح خاصة (Incognito) أو انتظر دقيقة."
+        : `⚠️ ${failed.length} من ${critical.length} فحصًا بحاجة لانتباه: ` +
+          failed.map((c) => c.name).join(" | "),
+    checks: [...critical, ...informational],
+    timestamp: new Date().toISOString(),
+  });
+});
+
 // تفاصيل الإعدادات لم تعد عامة: كانت تكشف أي الميزات مفعّلة وبنية
 // النشر لأي زائر، وهي معلومات استطلاعية مفيدة للمهاجم.
 router.get("/health/env", debugGuard, (_req, res) => {
