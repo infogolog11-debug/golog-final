@@ -136,6 +136,68 @@ if ((globalThis as any).__GOLOG_COOKIE_CONFIG_LOGGED__ !== true) {
 
 const PgSession = ConnectPgSimple(session);
 
+// ================================================================
+// 🔴 إصلاح جذري لمشكلة "العودة للصفحة الأولى بلا رسالة"
+// ----------------------------------------------------------------
+// السبب المكتشف (بالأدلة من جدول auth_diag_log): المتصفح يرسل أحياناً
+// **كوكيَّي connect.sid معاً** — أحدهما قديم بائت (أُنشئ سابقاً بسمات
+// Domain مختلفة) والآخر الجلسة الجديدة الصحيحة (host-only).
+// وحسب مواصفة وحدة "cookie" التي يستخدمها express-session:
+//   if (obj[key] === undefined) obj[key] = value;  → القيمة الأولى تفوز.
+// فإن كانت الأولى البائتة → الجلسة تُقرأ فارغة → authed=false → يُعيد
+// تطبيق الواجهة المستخدم للصفحة الأولى بلا أي رسالة.
+//
+// الحل: قبل express-session، نُعيد كتابة هيدر الكوكي كي يبقى كوكي
+// connect.sid واحد فقط: نختار القيمة التي تملك صف جلسة صالح في قاعدة
+// البيانات (نفس المنطق الذي ينفّذه connect-pg-simple)، وإلا الأحدث
+// (الأخيرة في الهيدر). هذا يحل المشكلة نهائياً بغض النظر عن ترتيب
+// الكوكيز أو سبب تراكمها.
+// ================================================================
+app.use(async (req, _res, next) => {
+  try {
+    const raw = String(req.headers.cookie || "");
+    const all = raw.match(/connect\.sid\s*=\s*[^;]+/g) || [];
+    if (all.length > 1) {
+      const values = all.map((m) => m.slice(m.indexOf("=") + 1).trim());
+      let chosen: string | null = null;
+      // نبدأ من الأخير (الأحدث زمنياً في المتصفح) ونتحقق من صلاحية الجلسة.
+      for (let i = values.length - 1; i >= 0 && pool; i--) {
+        let sid = values[i];
+        try {
+          sid = decodeURIComponent(sid);
+        } catch {
+          // اترك القيمة كما هي إن فشل الفك
+        }
+        // الصيغة الموقّعة لـ express-session:  s:<sessionID>.<hmac>
+        if (sid.startsWith("s:")) sid = sid.slice(2);
+        sid = sid.split(".")[0];
+        try {
+          const r = await pool.query(
+            "SELECT 1 FROM user_sessions WHERE sid = $1 AND expire > NOW() LIMIT 1",
+            [sid],
+          );
+          if (r.rowCount && r.rowCount > 0) {
+            chosen = values[i];
+            break;
+          }
+        } catch {
+          // خطأ قاعدة بيانات → نتجاهله ونكمل (سنستخدم الاحتياط لاحقاً)
+        }
+      }
+      // احتياط: إن لم تكن أي جلسة صالحة، نُبقي الأخيرة (الأحدث).
+      if (!chosen) chosen = values[values.length - 1];
+      const others = raw
+        .split(";")
+        .map((s) => s.trim())
+        .filter((s) => s && !/^connect\.sid\s*=/.test(s));
+      req.headers.cookie = [...others, "connect.sid=" + chosen].join("; ");
+    }
+  } catch {
+    // لا نكسر الطلب أبداً بسبب منطق التنظيف
+  }
+  next();
+});
+
 // 🔹 توليد Session ID آمن: نستخدم crypto.core مباشرة بدون await في المستوى العلوي
 // (عليه السبب: esbuild يبني لـ CJS و CJS لا يدعم top-level await أبداً →
 //  كان يُسبب فشل Vercel build: "Top-level await is currently not supported with the cjs output format").
