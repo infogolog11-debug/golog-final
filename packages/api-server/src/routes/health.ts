@@ -525,7 +525,7 @@ router.get("/debug/session-test", (req, res) => {
         ok: false,
         steps,
         tip:
-          "قم بتشغيل: https://<دومينك>/api/debug/db-sync?secret=<DB_SYNC_SECRET> لإنشاء جداول قاعدة البيانات تلقائياً.",
+          "قم بتشغيل: https://<دومينك>/api/debug/db-sync مع الترويسة x-debug-secret لإنشاء جداول قاعدة البيانات تلقائياً.",
       });
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -935,7 +935,7 @@ router.get("/debug/full-report", async (req, res) => {
       const dbFail = checks.find(c => /قاعدة البيانات|user_sessions|tables/.test(c.name) && !c.ok);
       const oauthFail = checks.find(c => /GOOGLE_CLIENT_ID|OAuth|redirect/.test(c.name) && !c.ok);
       const sessionFail = checks.find(c => /connect.sid|cookie|isAuthenticated/.test(c.name) && !c.ok);
-      if (dbFail) rootCause = "🔴 مشكلة في قاعدة البيانات: " + dbFail.detail + "\n→ الحل: شغّل /api/debug/db-sync?secret=<DB_SYNC_SECRET>";
+      if (dbFail) rootCause = "🔴 مشكلة في قاعدة البيانات: " + dbFail.detail + "\n→ الحل: شغّل /api/debug/db-sync مع الترويسة x-debug-secret";
       else if (oauthFail) rootCause = "🔴 Google OAuth غير مُعدّ: تأكد من GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET في Environment Variables.\n→ وإضافة Authorized redirect URI في Google Cloud Console.";
       else if (sessionFail) rootCause = "🔴 مشكلة في الجلسات: الكوكي أو قاعدة user_sessions.\n→ الحل: شغّل /api/debug/db-sync ثم /api/debug/session-test.";
     }

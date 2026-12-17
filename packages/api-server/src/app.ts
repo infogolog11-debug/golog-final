@@ -483,7 +483,7 @@ app.use(function globalErrorHandler(err: any, req: any, res: any, _next: any) {
     let extraHint: string | undefined;
     if (isSessionRelated) {
       extraHint =
-        "مشكلة في جدول الجلسات (user_sessions)! افتح /api/debug/session-test للتأكد ثم شغّل /api/debug/db-sync?secret=<DB_SYNC_SECRET> لإنشائه.";
+        "مشكلة في جدول الجلسات (user_sessions)! افتح /api/debug/session-test للتأكد ثم شغّل /api/debug/db-sync مع الترويسة x-debug-secret لإنشائه.";
     } else if (isOAuthRelated) {
       extraHint =
         "مشكلة في إعدادات Google OAuth: تأكد من GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET + GOOGLE_CALLBACK_URL في Environment Variables.";

@@ -67,7 +67,7 @@ router.get("/auth/google", (req, res, next) => {
         const m = (msg || "").toLowerCase();
         if (m.includes("session") || m.includes("connect-pg") || m.includes("sessions") || m.includes("relation")) {
           hint =
-            " — السبب الأغلب: جدول user_sessions غير موجود! افتح https://<دومينك>/api/debug/db-sync?secret=<DB_SYNC_SECRET> لإنشائه فوراً.";
+            " — السبب الأغلب: جدول user_sessions غير موجود! شغّل https://<دومينك>/api/debug/db-sync مع الترويسة x-debug-secret لإنشائه فوراً.";
         } else if (m.includes("client_secret") || m.includes("client_id") || m.includes("oauth")) {
           hint = " — السبب الأغلب: GOOGLE_CLIENT_SECRET أو GOOGLE_CLIENT_ID ناقص أو غير صحيح.";
         }
@@ -84,7 +84,7 @@ router.get("/auth/google", (req, res, next) => {
           console.error("[auth/google] ❌ فشل حفظ state من OAuth في الجلسة (قبل إعادة التوجيه للـ Google):", saveErr);
           const m = saveErr?.message || String(saveErr);
           const hint = /relation|sessions|connect-pg|does not exist/i.test(m)
-            ? " — السبب الأغلب: جدول user_sessions غير موجود! افتح /api/debug/db-sync?secret=<DB_SYNC_SECRET> لإنشائه فوراً."
+            ? " — السبب الأغلب: جدول user_sessions غير موجود! شغّل /api/debug/db-sync مع الترويسة x-debug-secret لإنشائه فوراً."
             : "";
           return res.redirect(
             "/auth?error=state_save_failed&debug=" + encodeURIComponent(m + hint)
@@ -138,7 +138,7 @@ router.get(
             const m = saveErr?.message || String(saveErr);
             const hint =
               /relation|sessions|connect-pg|does not exist/i.test(m)
-                ? " — السبب الأغلب: جدول user_sessions غير موجود! افتح /api/debug/db-sync?secret=<DB_SYNC_SECRET> لإنشائه فوراً."
+                ? " — السبب الأغلب: جدول user_sessions غير موجود! شغّل /api/debug/db-sync مع الترويسة x-debug-secret لإنشائه فوراً."
                 : "";
             const debug = encodeURIComponent(m + hint);
             return res.redirect(`/auth?error=session_save_failed&debug=${debug}`);
