@@ -95,7 +95,10 @@ export default function AuthPage() {
     // إعداد الدومين في BotFather (لأن هذا هو السبب الحقيقي الوحيد لظهور هذا الخطأ).
     const currentDomain = window.location.hostname;
     const currentOrigin = window.location.protocol + "//" + window.location.host;
-    const botUsername = (import.meta.env.VITE_TELEGRAM_BOT_USERNAME || "GologApp_bot");
+    // اسم البوت يجب أن يطابق البوت الذي يتحقق الخادم من توكنه (TELEGRAM_BOT_USERNAME).
+    // كان الافتراضي هنا GologApp_bot فيخالف اسم البوت الحقيقي GologTravel_bot فيفشل
+    // دخول تيليجرام حتى بعد ضبط الدومين — لذلك وحّدناهما.
+    const botUsername = (import.meta.env.VITE_TELEGRAM_BOT_USERNAME || "GologTravel_bot");
     const tipDiv = document.createElement("div");
     tipDiv.className = "mb-3 p-3 rounded-lg border border-amber-500/40 bg-amber-500/10 text-[11px] text-amber-900 dark:text-amber-200 whitespace-pre-wrap";
     tipDiv.innerHTML =

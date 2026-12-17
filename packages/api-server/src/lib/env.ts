@@ -145,7 +145,7 @@ export const GOOGLE_CALLBACK_URL = `${PUBLIC_URL}/api/auth/google/callback`;
 // 5. بوت تيليجرام
 // ============================================================
 export const TELEGRAM_BOT_TOKEN = optional("TELEGRAM_BOT_TOKEN");
-export const TELEGRAM_BOT_USERNAME = optional("TELEGRAM_BOT_USERNAME", "GologApp_bot");
+export const TELEGRAM_BOT_USERNAME = optional("TELEGRAM_BOT_USERNAME", "GologTravel_bot");
 
 // ============================================================
 // 6. الأدمن التلقائي (يفصل بين العناوين بفاصلة)
