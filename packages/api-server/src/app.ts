@@ -80,7 +80,10 @@ app.use(
   "/api",
   rateLimit({
     windowMs: 15 * 60 * 1000,
-    limit: 300,
+    // رُفع من 300 إلى 1000: تطبيق SPA يُنفّذ عدة نداءات في كل تحميل صفحة
+    // (trips/bookings/notifications/auth-me...)، فكان يمكن استهلاك 300 خلال
+    // استخدام عادي فيُقفل كل شيء — حتى /api/auth/google — ويعود بعد 15 دقيقة.
+    limit: 1000,
     standardHeaders: true,
     legacyHeaders: false,
   }),
@@ -93,7 +96,17 @@ const authLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: "عدد محاولات كبير جداً، يرجى المحاولة لاحقاً" },
 });
-app.use("/api/auth", authLimiter);
+// 🔴 لماذا لا نستخدم app.use("/api/auth", authLimiter) هنا؟
+// لأن /api/auth/me تُستدعى في **كل** تحميل صفحة محمية، وكانت تتقاسم نفس
+// حصة الـ 20 طلباً/15 دقيقة مع /api/auth/google نفسه. النتيجة: بعد دقائق من
+// التنقل/إعادة المحاولة يُستهلك الحد فيُرجَع 429 على /api/auth/me *وعلى*
+// /api/auth/google → يبدو وكأن الدخول "توقّف بلا سبب" لحساب معيّن، ويعود
+// بعد ~15 دقيقة فقط. لذلك نحصر المحدد الصارم في مسارات الدخول الحسّاسة فقط،
+// ونترك /api/auth/me تحت المحدد العام (300 طلب/15 دقيقة) في الأعلى.
+app.use(
+  ["/api/auth/google", "/api/auth/google/callback", "/api/auth/telegram"],
+  authLimiter,
+);
 
 const sameSite = COOKIE_SAME_SITE;
 // SameSite=None يتطلب Secure إلزاماً بلا استثناء، وإلا
