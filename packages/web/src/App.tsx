@@ -45,7 +45,9 @@ function startsWithAny(path: string, prefixes: string[]) {
 }
 
 function AppContent() {
-  const { data: rawUser, isLoading } = useGetMe({ retry: 3 });
+  // إعادة المحاولة عند فشل /auth/me تتم الآن داخل useGetMe نفسها
+  // (فقط على المسارات المحمية) — انظر packages/web/src/lib/queries.ts
+  const { data: rawUser, isLoading } = useGetMe();
   const [location, setLocation] = useLocation();
 
   const user =

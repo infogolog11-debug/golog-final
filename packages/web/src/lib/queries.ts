@@ -32,32 +32,60 @@ export const qk = {
   notifications: ["notifications"] as const,
 };
 
+// المسارات المحمية: العودة من Google OAuth تهبط مباشرةً على أحدها، وفي تلك
+// اللحظة قد يعيد أول GET /auth/me رمز 401 عابراً (سباق بين تثبيت كوكي الجلسة
+// في المتصفح ووصول الطلب). لذلك نسمح بمحاولات إضافية هنا فقط، ونُبقي الصفحة
+// العامة (/) سريعة بلا أي محاولات حتى لا نتأخر على الزائر غير المسجّل.
+const PROTECTED_PREFIXES = [
+  "/driver",
+  "/passenger",
+  "/bookings",
+  "/messages",
+  "/profile",
+  "/admin",
+  "/notifications",
+  "/earnings",
+  "/points",
+  "/complete-profile",
+];
+
+function isOnProtectedRoute(): boolean {
+  if (typeof window === "undefined") return false;
+  const p = window.location.pathname;
+  return PROTECTED_PREFIXES.some((x) => p === x || p.startsWith(x + "/"));
+}
+
 export function useGetMe(options?: { retry?: boolean | number }) {
   return useQuery<User | null>({
     queryKey: qk.me,
     queryFn: async () => {
-      try {
-        const data = await api.get<{ user: User | null | undefined }>("/auth/me");
-        // تحقق صارم: المستخدم يجب أن يملك id رقمي صحيح
-        // حتى لو رجع الباك-إند 200 OK لكن user هو {} أو undefined أو كائن بلا id
-        // (مثل مشكلة في serializeUser/deserializeUser) — نعتبره null
-        const candidate = data?.user;
-        if (candidate && typeof (candidate as any).id === "number") {
-          return candidate as User;
+      // ===================== الإصلاح الحاسم =====================
+      // الاعتماد على خيار retry الخاص بـ React Query كان بلا فائدة هنا لأن
+      // queryFn كان يبتلع الخطأ ويعيد null (فلا يرى React Query أي فشل ولا
+      // يعيد المحاولة أبداً) → أي 401 عابر بعد redirect من Google يعني
+      // "المستخدم غير مسجّل" بشكل دائم. لذلك نعيد المحاولة داخلياً بأنفسنا.
+      const maxAttempts = isOnProtectedRoute() ? 4 : 1;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          const data = await api.get<{ user: User | null | undefined }>("/auth/me");
+          // تحقق صارم: المستخدم يجب أن يملك id رقمي صحيح
+          // حتى لو رجع الباك-إند 200 OK لكن user هو {} أو undefined أو كائن بلا id
+          // (مثل مشكلة في serializeUser/deserializeUser) — نعتبره null
+          const candidate = data?.user;
+          if (candidate && typeof (candidate as any).id === "number") {
+            return candidate as User;
+          }
+          return null;
+        } catch {
+          // آخر محاولة → اعتبره غير مسجّل (سلوك كان قائماً من قبل)
+          if (attempt === maxAttempts - 1) return null;
+          await new Promise((r) => setTimeout(r, 400 + attempt * 300));
         }
-        return null;
-      } catch {
-        return null;
       }
+      return null;
     },
-    // ===================== الإصلاح الحاسم =====================
-    // سبب 90% من مشاكل "العودة للصفحة الهبوط" هو أن أول GET /auth/me
-    // بعد redirect من Google يفشل عرضياً (cold start, race condition,
-    // تأخير في استلام الكوكي من المتصفح بعد 302) → وفلانا كانت retry=false
-    // → لم تحاول مرة ثانية أبداً! → المستخدم يُعامَل كغير مسجل للأبد.
-    // الحل: retry=3 تلقائياً بمعدل 800ms بين المحاولات.
-    retry: options?.retry ?? 3,
-    retryDelay: (attempt) => 800,
+    retry: options?.retry ?? 0,
+    retryDelay: () => 400,
     staleTime: 60000,
   });
 }
