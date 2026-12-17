@@ -1,6 +1,6 @@
 import { Router } from "express";
 import passport from "../lib/passport";
-import { db, usersTable, pool } from "@golog/db";
+import { db, usersTable } from "@golog/db";
 import { eq } from "drizzle-orm";
 import { verifyTelegramLogin, type TelegramLoginPayload } from "../lib/telegramAuth";
 import {
@@ -16,56 +16,8 @@ const cookieSecure =
 
 const router = Router();
 
-// ============================================================
-// 🩺 نظام تشخيص مصادقة مكتوب في قاعدة البيانات (auth_diag_log)
-// الهدف: لا يمكننا قراءة Vercel Runtime Logs من بيئتنا، لذلك نُسجّل
-// كل مرحلة من تدفق OAuth في جدول قابل للقراءة مباشرة. هذا الكود
-// محصّن بالكامل بـ try/catch + CREATE TABLE IF NOT EXISTS حتى لا
-// يكسر تسجيل الدخول تحت أي ظرف.
-// ============================================================
-let diagTableReady = false;
-async function diagLog(stage: string, req: any, detail: Record<string, any> = {}) {
-  const work = (async () => {
-    if (!pool) return;
-    if (!diagTableReady) {
-      await pool.query(
-        "CREATE TABLE IF NOT EXISTS auth_diag_log (" +
-        "id serial primary key, ts timestamptz not null default now(), " +
-        "stage text, sid text, user_id int, has_cookie boolean, detail jsonb)"
-      );
-      diagTableReady = true;
-    }
-    const cookieHeader = String(req?.headers?.cookie || "");
-    const hasCookie = /(?:^|;\s*)connect\.sid\s*=/.test(cookieHeader);
-    // نُسجّل الكوكي الخام لـ connect.sid لنرى بالضبط ما يرسله المتصفح فعلاً،
-    // ونُبرز كل قيم connect.sid إن وُجدت أكثر من واحدة (سبب متكرر لتوليد sid جديد).
-    const connectSidValues = (cookieHeader.match(/connect\.sid\s*=\s*[^;]+/g) || []).map((v) => v.slice(0, 90));
-    const sid = (req as any)?.sessionID ? String((req as any).sessionID).slice(0, 20) : null;
-    const uid = typeof (req?.user as any)?.id === "number" ? (req.user as any).id : null;
-    const enriched = {
-      ...detail,
-      rawCookie: cookieHeader.slice(0, 260),
-      connectSidCount: connectSidValues.length,
-      connectSidValues: connectSidValues,
-    };
-    await pool.query(
-      "INSERT INTO auth_diag_log (stage, sid, user_id, has_cookie, detail) VALUES ($1,$2,$3,$4,$5)",
-      [stage, sid, uid, hasCookie, JSON.stringify(enriched).slice(0, 2500)]
-    );
-  })();
-  try {
-    // لا نسمح أبداً للتسجيل التشخيصي بتعطيل تسجيل الدخول: مهلة أمان 1.5s
-    await Promise.race([
-      work,
-      new Promise((_r, rej) => setTimeout(() => rej(new Error("diag_timeout")), 1500)),
-    ]);
-  } catch (e) {
-    console.error("[auth-diag] فشل التسجيل التشخيصي (تم تجاهله):", (e as Error)?.message);
-  }
-}
-
 // --- Google OAuth ---
-router.get("/auth/google", async (req, res, next) => {
+router.get("/auth/google", (req, res, next) => {
   try {
     if (!GOOGLE_CLIENT_ID) {
       console.error("[auth/google] ❌ GOOGLE_CLIENT_ID غير مُعرَّف في إعدادات Vercel.");
@@ -100,12 +52,6 @@ router.get("/auth/google", async (req, res, next) => {
     console.log("[auth/google] ✅ STEP 2/4: req.session موجودة؟", typeof req.session === "object" && req.session !== null);
     console.log("[auth/google] ✅ STEP 3/4: GOOGLE_CLIENT_ID مُعَرَّف =", GOOGLE_CLIENT_ID.slice(0, 8) + "...");
     console.log("[auth/google] ✅ STEP 4/4: ندعو passport.authenticate الآن — إذا توقف عند هنا → المشكلة في حفظ الـ state داخل الجلسة.");
-    await diagLog("google_start", req, {
-      returnTo: returnTo,
-      sessionKeys: req.session ? Object.keys(req.session) : null,
-      ua: String(req.headers["user-agent"] || "").slice(0, 120),
-      referer: String(req.headers.referer || "").slice(0, 160),
-    });
 
     // مصيدة الأخطاء الحقيقية: بدلاً من أن يمرر passport الخطأ للـ global handler بصمت
     // نعالجه هنا مع تسجيل كل تفاصيله وإرجاعها للمستخدم عبر debug query
@@ -159,21 +105,8 @@ router.get("/auth/google", async (req, res, next) => {
 
 router.get(
   "/auth/google/callback",
-  async (req, res, next) => {
-    await diagLog("callback_enter", req, {
-      query: { code: Boolean(req.query.code), state: Boolean(req.query.state), error: req.query.error || null },
-      sessionKeys: req.session ? Object.keys(req.session) : null,
-      sessionHasPassport: Boolean((req.session as any)?.passport),
-      returnTo: (req.session as any)?.returnTo ?? null,
-      ua: String(req.headers["user-agent"] || "").slice(0, 120),
-    });
-    passport.authenticate("google", async (err: Error | null, user: any, info: any) => {
-      await diagLog("callback_result", req, {
-        err: err ? (err.message || String(err)) : null,
-        hasUser: Boolean(user),
-        userId: user?.id ?? null,
-        info: info ? JSON.stringify(info).slice(0, 300) : null,
-      });
+  (req, res, next) => {
+    passport.authenticate("google", (err: Error | null, user: any, info: any) => {
       if (err) {
         console.error("[auth/google/callback] خطأ في المصادقة (err):", err);
         console.error("[auth/google/callback] err.stack:", err?.stack);
@@ -199,7 +132,7 @@ router.get(
 
         // Save the authenticated session once, then redirect. Extra read/write
         // round trips here can exhaust the serverless database pool.
-        req.session.save(async (saveErr) => {
+        req.session.save((saveErr) => {
           if (saveErr) {
             console.error("[auth/google/callback] ❌ فشل حفظ الجلسة في قاعدة البيانات بعد req.login:", saveErr);
             const m = saveErr?.message || String(saveErr);
@@ -212,13 +145,6 @@ router.get(
           }
           res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
 
-          await diagLog("callback_success", req, {
-            dest: dest,
-            userId: (user as any)?.id ?? null,
-            role: role,
-            sessionKeysAfterLogin: req.session ? Object.keys(req.session) : null,
-            sessionPassportUser: (req.session as any)?.passport?.user ?? null,
-          });
           console.log(
             "[auth/google/callback] ✅ إعادة توجيه المستخدم المصادق → " +
             "dest=" + dest +
@@ -277,7 +203,7 @@ router.post("/auth/telegram", async (req, res) => {
   });
 });
 
-router.get("/auth/me", async (req, res) => {
+router.get("/auth/me", (req, res) => {
   // ============================================================
   // 🔍 تشخيص شامل لـ auth/me — مكتوب خصيصاً للعثور على سبب
   //    "العودة للصفحة الهبوط بعد اختيار حساب Google".
@@ -300,18 +226,6 @@ router.get("/auth/me", async (req, res) => {
     "  req.user.isBanned            = " + String(user?.isBanned ?? "N/A") + "\n" +
     "========================================"
   );
-  // نسجّل فقط الحالات ذات الدلالة: مصادق، أو وصل كوكي لكنه لم يُصادَق (عطل حقيقي).
-  // نتجاهل النداءات المجهولة بلا كوكي (الصفحة العامة) لتقليل الضجيج والضغط.
-  if (authed || hasConnectSidCookie) {
-    await diagLog("me", req, {
-      authed,
-      hasCookie: hasConnectSidCookie,
-      sessionKeys: req.session ? Object.keys(req.session) : null,
-      sessionPassportUser: (req.session as any)?.passport?.user ?? null,
-      userId: (req.user as any)?.id ?? null,
-      referer: String(req.headers.referer || "").slice(0, 120),
-    });
-  }
   if (!authed) {
     console.warn("[auth/me] ⚠️  المستخدم ليس مصادقاً (401). الأسباب الأكثر شيوعاً:\n" +
       "  1) لم يصل كوكي connect.sid في الطلب (تأكد من SameSite=None + Secure + trust proxy=true)\n" +
