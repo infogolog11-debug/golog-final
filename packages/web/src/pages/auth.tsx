@@ -99,14 +99,6 @@ export default function AuthPage() {
     // كان الافتراضي هنا GologApp_bot فيخالف اسم البوت الحقيقي GologTravel_bot فيفشل
     // دخول تيليجرام حتى بعد ضبط الدومين — لذلك وحّدناهما.
     const botUsername = (import.meta.env.VITE_TELEGRAM_BOT_USERNAME || "GologTravel_bot");
-    const tipDiv = document.createElement("div");
-    tipDiv.className = "mb-3 p-3 rounded-lg border border-amber-500/40 bg-amber-500/10 text-[11px] text-amber-900 dark:text-amber-200 whitespace-pre-wrap";
-    tipDiv.innerHTML =
-      "💡 لإخفاء رسالة <strong>'Bot domain invalid'</strong> لزر Telegram:<br>" +
-      "افتح <strong>@BotFather</strong> على تيليجرام ثم أرسل هذا الأمر حرفياً:<br>" +
-      "<code style='display:inline-block;margin-top:.3rem;padding:.25rem .5rem;background:rgba(0,0,0,.06);border-radius:5px;font-family:ui-monospace,monospace'>/setdomain " + escapeHtml(window.location.hostname) + "</code><br>" +
-      "ثم اختر البوت <strong>" + escapeHtml(botUsername) + "</strong> وأدخل الدومين <code>" + escapeHtml(window.location.hostname) + "</code>.";
-    container.appendChild(tipDiv);
 
     // نلف الـ Widget في div خاص لكي نكتشف إذا ظهر خطأ بداخله
     const widgetWrap = document.createElement("div");
