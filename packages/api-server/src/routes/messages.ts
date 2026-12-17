@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { z } from "zod";
 import { db, messagesTable, bookingsTable, parcelsTable, tripsTable } from "@golog/db";
 import { eq, or, and, asc } from "drizzle-orm";
 import { requireAuth } from "../middlewares/requireAuth";
@@ -27,16 +28,18 @@ async function resolveConversationParties(
 }
 
 // إرسال رسالة ضمن محادثة حجز أو شحنة
+const sendMessageSchema = z.object({
+  conversationType: z.enum(["booking", "parcel"]),
+  bookingId: z.coerce.number().int().positive().optional(),
+  parcelId: z.coerce.number().int().positive().optional(),
+  content: z.string().trim().min(1, "لا يمكن إرسال رسالة فارغة").max(4000),
+});
+
 router.post("/messages", requireAuth, async (req, res) => {
   const senderId = (req.user as any).id;
-  const { conversationType, bookingId, parcelId, content } = req.body as {
-    conversationType: "booking" | "parcel";
-    bookingId?: number;
-    parcelId?: number;
-    content: string;
-  };
-
-  if (!content?.trim()) return res.status(400).json({ error: "لا يمكن إرسال رسالة فارغة" });
+  const parsed = sendMessageSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "بيانات الرسالة غير صالحة" });
+  const { conversationType, bookingId, parcelId, content } = parsed.data;
 
   const refId = conversationType === "booking" ? bookingId : parcelId;
   if (!refId) return res.status(400).json({ error: "معرّف المحادثة مطلوب" });
@@ -104,9 +107,15 @@ router.get("/messages", requireAuth, async (req, res) => {
 });
 
 // رابط رفع مؤقت لرسالة صوتية — يتحقق أن المرسل طرف فعلي في المحادثة قبل إصداره
+const voiceUploadSchema = z.object({
+  conversationType: z.enum(["booking", "parcel"]),
+  refId: z.coerce.number().int().positive(),
+});
 router.post("/messages/voice-upload-url", requireAuth, async (req, res) => {
   const userId = (req.user as any).id;
-  const { conversationType, refId } = req.body as { conversationType: "booking" | "parcel"; refId: number };
+  const parsed = voiceUploadSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "بيانات غير صالحة" });
+  const { conversationType, refId } = parsed.data;
 
   const parties = await resolveConversationParties(conversationType, refId);
   if (!parties) return res.status(404).json({ error: "المحادثة غير موجودة" });

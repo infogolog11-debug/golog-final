@@ -37,7 +37,9 @@ function timingSafeEqualStr(a: string, b: string): boolean {
 }
 
 function debugGuard(req: Request, res: Response, next: NextFunction) {
-  const provided = String(req.get("x-debug-secret") || req.query.secret || "");
+  // نقبل المفتاح من الترويسة x-debug-secret فقط — وليس من الـ query string،
+  // لأن قيم الـ query تُسجَّل في سجلات Vercel/الـ CDN/الوكلاء وتتسرّب عبر Referer.
+  const provided = String(req.get("x-debug-secret") || "");
   if (DEBUG_SECRET && provided && timingSafeEqualStr(provided, DEBUG_SECRET)) return next();
   return res.status(404).json({ error: "not_found" });
 }
@@ -163,16 +165,8 @@ router.get("/health/env", debugGuard, (_req, res) => {
    • بعد تشغيلها بنجاح، تعمل تلقائياً الجلسات + Google OAuth + كل الميزات.
    ============================================================ */
 router.get("/debug/db-sync", async (req, res) => {
-  const secretExpected = process.env.DB_SYNC_SECRET;
-  if (!secretExpected) {
-    return res.status(500).json({
-      error: "DB_SYNC_SECRET متغير البيئة غير معروف",
-      tip: "أضفه في Vercel Project Settings → Environment Variables ثم أعد النشر (Redeploy).",
-    });
-  }
-  if (req.query.secret !== secretExpected) {
-    return res.status(403).json({ error: "secret غير صحيح أو مفقود" });
-  }
+  // الحماية تتم بالكامل عبر debugGuard أعلاه (يطلب ترويسة x-debug-secret
+  // المطابقة لـ DEBUG_SECRET، وإلا 404 fail-closed) — لا نقرأ أي سر من الـ query.
   if (!DATABASE_URL) {
     return res.status(500).json({ error: "DATABASE_URL غير معرف" });
   }

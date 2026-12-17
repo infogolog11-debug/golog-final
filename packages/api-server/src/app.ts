@@ -9,6 +9,7 @@ import path from "path";
 import fs from "fs";
 import router from "./routes/index";
 import { logger } from "./lib/logger";
+import { PgRateLimitStore } from "./lib/pgRateLimitStore";
 import passport from "./lib/passport";
 import {
   PUBLIC_URL,
@@ -57,7 +58,41 @@ app.use(
   }),
 );
 
-app.use(helmet({ contentSecurityPolicy: false }));
+// 🔒 ترويسات الأمان عبر helmet.
+// كان CSP معطّلاً بالكامل؛ أضفناه بصيغة متسامحة لكن فعّالة تحمي من
+// التضمين (Clickjacking) وحقن <base> والأجسام المضمّنة، مع السماح
+// بالمصادر التي يحتاجها التطبيق فعلاً:
+//   • telegram.org / oauth.telegram.org → ودجت تسجيل الدخول عبر تيليجرام
+//   • fonts.googleapis.com / fonts.gstatic.com → خطوط Reem Kufi و IBM Plex
+//   • https: للصور (خرائط Leaflet، صور المستخدمين، شعارات المدن)
+// 'unsafe-inline'/'unsafe-eval' مطلوبة لأن التطبيق SPA يستخدم أنماطاً
+// مضمّنة وودجت تيليجرام يحقن iframe/سكربت.
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "https://telegram.org"],
+        styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+        fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
+        imgSrc: ["'self'", "data:", "blob:", "https:"],
+        connectSrc: ["'self'", "https:", "wss:"],
+        frameSrc: [
+          "'self'",
+          "https://oauth.telegram.org",
+          "https://t.me",
+          "https://accounts.google.com",
+          "https://www.google.com",
+        ],
+        formAction: ["'self'", "https://accounts.google.com"],
+        frameAncestors: ["'self'"],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+      },
+    },
+  }),
+);
 
 const allowedOrigins = WEB_ORIGINS;
 
@@ -90,6 +125,9 @@ app.use(
 );
 
 const authLimiter = rateLimit({
+  // مخزن مشترك على PostgreSQL: الحد يصبح فعّالاً عبر كل instances Vercel،
+  // وليس لكل instance على حدة (المخزن الافتراضي بالذاكرة يُصفَّر مع كل Cold Start).
+  store: new PgRateLimitStore("auth") as any,
   windowMs: 15 * 60 * 1000,
   limit: 20,
   standardHeaders: true,
@@ -455,9 +493,11 @@ app.use(function globalErrorHandler(err: any, req: any, res: any, _next: any) {
       try { res.end(); } catch { /* ignore */ }
       return;
     }
+    // 🔒 في الإنتاج لا نُعيد رسالة الخطأ الخام للعميل (قد تحوي تفاصيل
+    // قاعدة البيانات/المسارات الداخلية) — نُبقيها في سجلات الخادم فقط.
     return res.status(500).json({
       error: "internal_error",
-      message,
+      message: IS_PRODUCTION ? "حدث خطأ داخلي في الخادم. حاول مجدداً بعد قليل." : message,
       hint: extraHint,
       debug: IS_PRODUCTION ? undefined : stack,
     });
@@ -471,8 +511,11 @@ app.use(function globalErrorHandler(err: any, req: any, res: any, _next: any) {
       try { res.end(); } catch { /* ignore */ }
       return;
     }
-    const redirectTo =
-      "/auth?error=server_error&debug=" + encodeURIComponent(message.slice(0, 200));
+    // 🔒 في الإنتاج لا نُمرّر تفاصيل الخطأ الخام في الـ URL (تُسجَّل وتظهر للمستخدم)،
+    // نكتفي برمز خطأ عام.
+    const redirectTo = IS_PRODUCTION
+      ? "/auth?error=server_error"
+      : "/auth?error=server_error&debug=" + encodeURIComponent(message.slice(0, 200));
     return res.redirect(redirectTo);
   } catch {
     try {
@@ -481,7 +524,9 @@ app.use(function globalErrorHandler(err: any, req: any, res: any, _next: any) {
           "<!doctype html><html><head><meta charset='utf-8'></head>" +
           "<body style='font-family:system-ui;padding:3rem'>" +
           "<h2>خطأ داخلي في الخادم</h2>" +
-          "<p style='white-space:pre-wrap'>" + String(message) + "</p>" +
+          (IS_PRODUCTION
+            ? "<p>حدث خطأ غير متوقع. يرجى المحاولة مجدداً بعد قليل.</p>"
+            : "<p style='white-space:pre-wrap'>" + String(message) + "</p>") +
           "<a href='/auth'>العودة لصفحة الدخول</a>" +
           "</body></html>"
         );

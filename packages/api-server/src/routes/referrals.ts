@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { z } from "zod";
 import { db, usersTable, referralsTable, pointTransactionsTable } from "@golog/db";
 import { eq, sql } from "drizzle-orm";
 import { requireAuth } from "../middlewares/requireAuth";
@@ -37,9 +38,14 @@ router.get("/referrals/my-code", requireAuth, async (req, res) => {
 });
 
 // يُستدعى عند إكمال التسجيل إذا أدخل المستخدم الجديد رمز إحالة
+const applyReferralSchema = z.object({
+  referralCode: z.string().trim().min(1).max(32),
+});
 router.post("/referrals/apply", requireAuth, async (req, res) => {
   const newUserId = (req.user as any).id;
-  const { referralCode } = req.body as { referralCode: string };
+  const parsed = applyReferralSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "رمز الإحالة مطلوب" });
+  const { referralCode } = parsed.data;
 
   const [referrer] = await db.select().from(usersTable).where(eq(usersTable.referralCode, referralCode)).limit(1);
   if (!referrer) return res.status(404).json({ error: "رمز الإحالة غير صحيح" });

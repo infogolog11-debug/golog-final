@@ -1,29 +1,37 @@
 import { Switch, Route, Router as WouterRouter, useLocation } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { lazy, Suspense, useEffect } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import NotFound from "@/pages/not-found";
 import { useGetMe } from "@/lib/queries";
 import { Header } from "@/components/header";
 import { BottomNav } from "@/components/bottom-nav";
 import { ActiveTripBanner } from "@/components/active-trip-banner";
-import LandingPage from "@/pages/landing";
-import PrivacyPage from "@/pages/privacy";
-import TermsPage from "@/pages/terms";
-import AuthPage from "@/pages/auth";
-import DriverPage from "@/pages/driver";
-import PassengerPage from "@/pages/passenger";
-import BookingsPage from "@/pages/bookings";
-import MessagesPage from "@/pages/messages";
-import ChatPage from "@/pages/chat";
-import CompleteProfilePage from "@/pages/complete-profile";
-import ProfilePage from "@/pages/profile";
-import AdminPage from "@/pages/admin";
-import NotificationsPage from "@/pages/notifications";
-import EarningsPage from "@/pages/earnings";
-import PointsPage from "@/pages/points";
-import { useEffect } from "react";
 import { Spinner } from "@/components/ui/spinner";
+
+// ============================================================
+// تحميل كسول (Lazy) للصفحات → تقسيم الحزمة (Code Splitting)
+// ------------------------------------------------------------
+// كان كل التطبيق يُحمَّل في ملف JS واحد (~635 كيلوبايت)، فينتظر
+// المستخدم تنزيل كل الصفحات قبل رؤية أي شيء. الآن يُحمَّل عند الحاجة
+// فقط، ما يقلّل الحزمة الأولية بشكل كبير ويسرّع أول رسم للصفحة.
+// ============================================================
+const LandingPage = lazy(() => import("@/pages/landing"));
+const PrivacyPage = lazy(() => import("@/pages/privacy"));
+const TermsPage = lazy(() => import("@/pages/terms"));
+const AuthPage = lazy(() => import("@/pages/auth"));
+const DriverPage = lazy(() => import("@/pages/driver"));
+const PassengerPage = lazy(() => import("@/pages/passenger"));
+const BookingsPage = lazy(() => import("@/pages/bookings"));
+const MessagesPage = lazy(() => import("@/pages/messages"));
+const ChatPage = lazy(() => import("@/pages/chat"));
+const CompleteProfilePage = lazy(() => import("@/pages/complete-profile"));
+const ProfilePage = lazy(() => import("@/pages/profile"));
+const AdminPage = lazy(() => import("@/pages/admin"));
+const NotificationsPage = lazy(() => import("@/pages/notifications"));
+const EarningsPage = lazy(() => import("@/pages/earnings"));
+const PointsPage = lazy(() => import("@/pages/points"));
+const NotFound = lazy(() => import("@/pages/not-found"));
 
 const queryClient = new QueryClient();
 
@@ -42,6 +50,15 @@ const PROTECTED_ROUTES = [
 
 function startsWithAny(path: string, prefixes: string[]) {
   return prefixes.some((p) => path === p || path.startsWith(p + "/"));
+}
+
+/** شاشة تحميل موحّدة تظهر أثناء جلب بيانات المستخدم أو تحميل صفحة كسولاً */
+function PageFallback() {
+  return (
+    <div className="min-h-[100dvh] w-full flex items-center justify-center bg-background">
+      <Spinner className="w-8 h-8 text-primary" />
+    </div>
+  );
 }
 
 function AppContent() {
@@ -92,26 +109,46 @@ function AppContent() {
     }
   }, [isAuthenticated, isLoading, location, setLocation, user]);
 
-  if (location === "/privacy") return <PrivacyPage />;
-  if (location === "/terms") return <TermsPage />;
+  if (location === "/privacy") {
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <PrivacyPage />
+      </Suspense>
+    );
+  }
+  if (location === "/terms") {
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <TermsPage />
+      </Suspense>
+    );
+  }
 
   if (isLoading) {
-    return (
-      <div className="min-h-[100dvh] w-full flex items-center justify-center bg-background">
-        <Spinner className="w-8 h-8 text-primary" />
-      </div>
-    );
+    return <PageFallback />;
   }
 
   if (!isAuthenticated) {
     if (location === "/auth" || location.startsWith("/auth")) {
-      return <AuthPage />;
+      return (
+        <Suspense fallback={<PageFallback />}>
+          <AuthPage />
+        </Suspense>
+      );
     }
-    return <LandingPage />;
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <LandingPage />
+      </Suspense>
+    );
   }
 
   if (location === "/complete-profile") {
-    return <CompleteProfilePage />;
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <CompleteProfilePage />
+      </Suspense>
+    );
   }
 
   return (
@@ -119,19 +156,21 @@ function AppContent() {
       <Header user={user!} />
       <ActiveTripBanner />
       <main className="flex-1 max-w-4xl w-full mx-auto p-4 md:p-6 lg:p-8 pb-24">
-        <Switch>
-          <Route path="/driver" component={DriverPage} />
-          <Route path="/passenger" component={PassengerPage} />
-          <Route path="/bookings" component={BookingsPage} />
-          <Route path="/messages" component={MessagesPage} />
-          <Route path="/messages/:conversationType/:refId" component={ChatPage} />
-          <Route path="/profile" component={ProfilePage} />
-          <Route path="/admin" component={AdminPage} />
-          <Route path="/notifications" component={NotificationsPage} />
-          <Route path="/earnings" component={EarningsPage} />
-          <Route path="/points" component={PointsPage} />
-          <Route component={NotFound} />
-        </Switch>
+        <Suspense fallback={<PageFallback />}>
+          <Switch>
+            <Route path="/driver" component={DriverPage} />
+            <Route path="/passenger" component={PassengerPage} />
+            <Route path="/bookings" component={BookingsPage} />
+            <Route path="/messages" component={MessagesPage} />
+            <Route path="/messages/:conversationType/:refId" component={ChatPage} />
+            <Route path="/profile" component={ProfilePage} />
+            <Route path="/admin" component={AdminPage} />
+            <Route path="/notifications" component={NotificationsPage} />
+            <Route path="/earnings" component={EarningsPage} />
+            <Route path="/points" component={PointsPage} />
+            <Route component={NotFound} />
+          </Switch>
+        </Suspense>
       </main>
       <BottomNav user={user!} />
     </div>

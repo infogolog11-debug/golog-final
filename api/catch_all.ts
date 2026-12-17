@@ -42,13 +42,15 @@ export default async function handler(req: any, res: any) {
         if (err) {
           console.error("[vercel:api] Express error:", err);
           if (!res.headersSent) {
-            res.status(500).json({ error: "Internal server error", message: err?.message || String(err) });
+            // لا نُعيد تفاصيل الخطأ الخام للعميل في الإنتاج (تُسجَّل في الخادم فقط).
+            res.status(500).json({ error: "Internal server error" });
           }
         }
         resolve();
       });
     });
   } catch (e: any) {
-    return res.status(500).json({ error: "API crashed", message: e?.message || String(e) });
+    console.error("[vercel:api] handler crashed:", e);
+    return res.status(500).json({ error: "API crashed" });
   }
 }

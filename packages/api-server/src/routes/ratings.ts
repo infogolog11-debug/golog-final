@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { z } from "zod";
 import { db, ratingsTable, bookingsTable, parcelsTable, tripsTable, pointTransactionsTable, usersTable } from "@golog/db";
 import { eq, sql } from "drizzle-orm";
 import { requireAuth } from "../middlewares/requireAuth";
@@ -7,16 +8,18 @@ const router = Router();
 
 const POINTS_FOR_RATING = 5;
 
+const ratingSchema = z.object({
+  bookingId: z.coerce.number().int().positive().optional(),
+  parcelId: z.coerce.number().int().positive().optional(),
+  rating: z.coerce.number().int().min(1).max(5),
+  comment: z.string().max(1000).optional(),
+});
+
 router.post("/ratings", requireAuth, async (req, res) => {
   const fromUserId = (req.user as any).id;
-  const { bookingId, parcelId, rating, comment } = req.body as {
-    bookingId?: number;
-    parcelId?: number;
-    rating: number;
-    comment?: string;
-  };
-
-  if (!rating || rating < 1 || rating > 5) return res.status(400).json({ error: "التقييم يجب أن يكون بين 1 و5" });
+  const parsed = ratingSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "التقييم يجب أن يكون بين 1 و5" });
+  const { bookingId, parcelId, rating, comment } = parsed.data;
 
   let toUserId: number | undefined;
 

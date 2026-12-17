@@ -1,6 +1,11 @@
 import type { Request, Response, NextFunction } from "express";
-import { db, usersTable, type AdminPermission } from "@golog/db";
-import { eq } from "drizzle-orm";
+import { type AdminPermission } from "@golog/db";
+
+// ملاحظة أداء مهمة:
+// passport.deserializeUser في ./passport.ts يجلب **صف المستخدم الكامل** من
+// قاعدة البيانات في كل طلب. لذلك req.user يحوي أصلاً isAdmin و adminPermissions
+// محدّثة — ولا حاجة لاستعلام SELECT إضافي في كل مسار إداري (كان يضاعف عدد
+// الاستعلامات على لوحة الإدارة بلا داعٍ).
 
 export function requireAuth(req: Request, res: Response, next: NextFunction) {
   if (!req.isAuthenticated?.()) return res.status(401).json({ error: "غير مسجّل الدخول" });
@@ -18,11 +23,9 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
-export async function requireAdmin(req: Request, res: Response, next: NextFunction) {
+export function requireAdmin(req: Request, res: Response, next: NextFunction) {
   if (!req.isAuthenticated?.()) return res.status(401).json({ error: "غير مسجّل الدخول" });
-  const userId = (req.user as any).id;
-  const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
-  if (!user?.isAdmin) return res.status(403).json({ error: "صلاحيات إدارة مطلوبة" });
+  if (!(req.user as any)?.isAdmin) return res.status(403).json({ error: "صلاحيات إدارة مطلوبة" });
   next();
 }
 
@@ -31,10 +34,9 @@ export async function requireAdmin(req: Request, res: Response, next: NextFuncti
  * واحدة على الأقل — يُستخدم فقط لبوابة الدخول العامة للوحة الإدارة، ثم
  * تُفرَض الصلاحية الدقيقة لكل مجموعة مسارات عبر requirePermission أدناه.
  */
-export async function requireAnyAdminAccess(req: Request, res: Response, next: NextFunction) {
+export function requireAnyAdminAccess(req: Request, res: Response, next: NextFunction) {
   if (!req.isAuthenticated?.()) return res.status(401).json({ error: "غير مسجّل الدخول" });
-  const userId = (req.user as any).id;
-  const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
+  const user = req.user as any;
   if (!user?.isAdmin && !(user?.adminPermissions?.length > 0)) {
     return res.status(403).json({ error: "صلاحيات إدارة مطلوبة" });
   }
@@ -47,10 +49,9 @@ export async function requireAnyAdminAccess(req: Request, res: Response, next: N
  * مساعد يحتاج أن تكون هذه الصلاحية بالذات ضمن adminPermissions الخاصة به.
  */
 export function requirePermission(permission: AdminPermission) {
-  return async (req: Request, res: Response, next: NextFunction) => {
+  return (req: Request, res: Response, next: NextFunction) => {
     if (!req.isAuthenticated?.()) return res.status(401).json({ error: "غير مسجّل الدخول" });
-    const userId = (req.user as any).id;
-    const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
+    const user = req.user as any;
     if (!user?.isAdmin && !user?.adminPermissions?.includes(permission)) {
       return res.status(403).json({ error: "لا تملك صلاحية هذا القسم" });
     }
