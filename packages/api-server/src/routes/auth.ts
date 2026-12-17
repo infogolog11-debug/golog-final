@@ -37,11 +37,20 @@ async function diagLog(stage: string, req: any, detail: Record<string, any> = {}
     }
     const cookieHeader = String(req?.headers?.cookie || "");
     const hasCookie = /(?:^|;\s*)connect\.sid\s*=/.test(cookieHeader);
+    // نُسجّل الكوكي الخام لـ connect.sid لنرى بالضبط ما يرسله المتصفح فعلاً،
+    // ونُبرز كل قيم connect.sid إن وُجدت أكثر من واحدة (سبب متكرر لتوليد sid جديد).
+    const connectSidValues = (cookieHeader.match(/connect\.sid\s*=\s*[^;]+/g) || []).map((v) => v.slice(0, 90));
     const sid = (req as any)?.sessionID ? String((req as any).sessionID).slice(0, 20) : null;
     const uid = typeof (req?.user as any)?.id === "number" ? (req.user as any).id : null;
+    const enriched = {
+      ...detail,
+      rawCookie: cookieHeader.slice(0, 260),
+      connectSidCount: connectSidValues.length,
+      connectSidValues: connectSidValues,
+    };
     await pool.query(
       "INSERT INTO auth_diag_log (stage, sid, user_id, has_cookie, detail) VALUES ($1,$2,$3,$4,$5)",
-      [stage, sid, uid, hasCookie, JSON.stringify(detail).slice(0, 2000)]
+      [stage, sid, uid, hasCookie, JSON.stringify(enriched).slice(0, 2500)]
     );
   })();
   try {
