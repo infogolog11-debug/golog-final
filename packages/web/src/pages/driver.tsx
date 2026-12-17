@@ -41,6 +41,7 @@ import { TelegramPromptBanner } from "@/components/telegram-prompt-banner";
 import { CityPicker } from "@/components/city-picker";
 import { QuickDateTimePicker } from "@/components/quick-datetime-picker";
 import { SeatStepper } from "@/components/seat-stepper";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 
 const CURRENCIES = [
   { value: "USD", label: "دولار (USD)" },
@@ -365,6 +366,7 @@ function MyTripsTab() {
   const { data: pendingRequests } = useListTrips({ kind: "request" });
   const cancelTrip = useCancelTrip();
   const [, setLocation] = useLocation();
+  const [cancelId, setCancelId] = useState<number | null>(null);
 
   if (isLoading) return <Spinner className="w-6 h-6" />;
   const offers = trips?.filter((t) => t.kind === "offer") ?? [];
@@ -418,7 +420,7 @@ function MyTripsTab() {
               </Badge>
             )}
             {trip.status === "active" && (
-              <Button variant="outline" size="sm" className="mt-2" onClick={() => cancelTrip.mutate(trip.id)}>
+              <Button variant="outline" size="sm" className="mt-2" onClick={() => setCancelId(trip.id)}>
                 إلغاء الرحلة
               </Button>
             )}
@@ -426,6 +428,19 @@ function MyTripsTab() {
           </CardContent>
         </Card>
       ))}
+
+      <ConfirmDialog
+        open={cancelId !== null}
+        onOpenChange={(v) => !v && setCancelId(null)}
+        title="إلغاء الرحلة؟"
+        description="سيتم إلغاء الرحلة وإبلاغ الركاب المحجوزين. لا يمكن التراجع عن هذه الخطوة."
+        confirmLabel="نعم، إلغاء الرحلة"
+        cancelLabel="رجوع"
+        destructive
+        onConfirm={() => {
+          if (cancelId !== null) cancelTrip.mutate(cancelId);
+        }}
+      />
     </div>
   );
 }
@@ -470,6 +485,7 @@ function BookingsTab() {
   const rejectBooking = useRejectBooking();
   const notifyArrival = useNotifyArrival();
   const [arrivedIds, setArrivedIds] = useState<Set<number>>(new Set());
+  const [rejectId, setRejectId] = useState<number | null>(null);
   const [, setLocation] = useLocation();
 
   if (isLoading) return <Spinner className="w-6 h-6" />;
@@ -506,7 +522,7 @@ function BookingsTab() {
                 <Button size="sm" className="gap-1.5" onClick={() => acceptBooking.mutate({ id: b.id })}>
                   <CheckCircle className="w-4 h-4" /> قبول
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => rejectBooking.mutate({ id: b.id })}>
+                <Button size="sm" variant="outline" onClick={() => setRejectId(b.id)}>
                   رفض
                 </Button>
               </div>
@@ -546,6 +562,19 @@ function BookingsTab() {
           </CardContent>
         </Card>
       ))}
+
+      <ConfirmDialog
+        open={rejectId !== null}
+        onOpenChange={(v) => !v && setRejectId(null)}
+        title="رفض طلب الحجز؟"
+        description="سيُبلَّغ الراكب بأن طلبه مرفوض. تأكد قبل الرفض."
+        confirmLabel="نعم، رفض الطلب"
+        cancelLabel="رجوع"
+        destructive
+        onConfirm={() => {
+          if (rejectId !== null) rejectBooking.mutate({ id: rejectId });
+        }}
+      />
     </div>
   );
 }
@@ -606,8 +635,15 @@ function ParcelsTab() {
 
 export default function DriverPage() {
   const { data: user, isLoading } = useGetMe();
+  const { data: driverBookings } = useBookingsForMyTrips();
+  const { data: driverParcels } = useDriverParcels();
   const [, setLocation] = useLocation();
   const [showForm, setShowForm] = useState(false);
+  const [tab, setTab] = useState("trips");
+
+  // عدّادات الطلبات الجديدة — تلفت نظر السائق بلا حاجة لتحديث يدوي أو تبديل تبويب
+  const pendingBookings = (driverBookings ?? []).filter((b) => b.status === "pending").length;
+  const activeParcels = (driverParcels ?? []).filter((p) => p.status === "accepted").length;
 
   // حماية من الفلاش: أثناء تحميل بيانات المستخدم الأولية يكون user = undefined
   // ولولا هذا الشرط لظهرت شاشة "أنت في وضع الراكب" خطأً لسائقي النظام.
@@ -635,6 +671,18 @@ export default function DriverPage() {
         <h1 className="text-3xl font-bold tracking-tight">لوحة تحكم السائق</h1>
       </div>
 
+      {pendingBookings > 0 && (
+        <button
+          onClick={() => setTab("bookings")}
+          className="w-full flex items-center justify-between gap-3 rounded-xl border-2 border-primary/40 bg-primary/5 px-4 py-3 text-right"
+        >
+          <span className="text-sm font-semibold text-primary">
+            لديك {pendingBookings} طلب حجز بانتظار ردّك
+          </span>
+          <span className="text-xs font-medium text-primary underline">عرض الطلبات</span>
+        </button>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <div className="lg:col-span-1">
           <Card>
@@ -649,11 +697,25 @@ export default function DriverPage() {
         </div>
 
         <div className="lg:col-span-2">
-          <Tabs defaultValue="trips">
+          <Tabs value={tab} onValueChange={setTab}>
             <TabsList>
               <TabsTrigger value="trips">رحلاتي</TabsTrigger>
-              <TabsTrigger value="bookings">الحجوزات</TabsTrigger>
-              <TabsTrigger value="parcels">الطرود</TabsTrigger>
+              <TabsTrigger value="bookings" className="gap-1.5">
+                الحجوزات
+                {pendingBookings > 0 && (
+                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1.5 text-[11px] font-bold text-white">
+                    {pendingBookings}
+                  </span>
+                )}
+              </TabsTrigger>
+              <TabsTrigger value="parcels" className="gap-1.5">
+                الطرود
+                {activeParcels > 0 && (
+                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1.5 text-[11px] font-bold text-white">
+                    {activeParcels}
+                  </span>
+                )}
+              </TabsTrigger>
             </TabsList>
             <TabsContent value="trips" className="mt-4">
               <MyTripsTab />

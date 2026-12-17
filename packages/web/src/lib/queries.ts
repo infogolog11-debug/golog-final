@@ -176,6 +176,7 @@ export function useMyTrips() {
   return useQuery<Trip[]>({
     queryKey: qk.myTrips,
     queryFn: async () => (await api.get<{ trips: Trip[] }>("/trips/mine")).trips,
+    refetchInterval: 45000, // تحديث دوري لتعكس حالة الرحلة (نشطة/مكتملة) بلا تحديث يدوي
   });
 }
 
@@ -210,6 +211,7 @@ export function useMyBookings() {
   return useQuery<Booking[]>({
     queryKey: qk.myBookings,
     queryFn: async () => (await api.get<{ bookings: Booking[] }>("/bookings/mine")).bookings,
+    refetchInterval: 30000, // يعرف الراكب فوراً عند قبول/رفض طلبه دون تحديث يدوي
   });
 }
 
@@ -237,6 +239,7 @@ export function useBookingsForMyTrips() {
   return useQuery<Booking[]>({
     queryKey: ["bookings", "for-my-trips"],
     queryFn: async () => (await api.get<{ bookings: Booking[] }>("/bookings/for-my-trips")).bookings,
+    refetchInterval: 30000, // طلب حجز جديد يظهر للسائق تلقائياً خلال ثوانٍ بلا تحديث يدوي
   });
 }
 
@@ -244,6 +247,7 @@ export function useDriverParcels() {
   return useQuery<Parcel[]>({
     queryKey: ["parcels", "mine-as-driver"],
     queryFn: async () => (await api.get<{ parcels: Parcel[] }>("/parcels/mine-as-driver")).parcels,
+    refetchInterval: 30000, // طرد جديد مقبول يظهر تلقائياً
   });
 }
 
@@ -252,6 +256,7 @@ export function useMatchesForTrip(tripId?: number) {
     queryKey: ["matches", "requests-for-trip", tripId],
     queryFn: () => api.get("/matches/requests-for-trip/" + tripId),
     enabled: !!tripId,
+    refetchInterval: 45000, // طلبات مطابقة جديدة تظهر بلا تحديث
   });
 }
 

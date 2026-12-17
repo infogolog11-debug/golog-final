@@ -7,6 +7,8 @@ import { useGetMe } from "@/lib/queries";
 import { Header } from "@/components/header";
 import { BottomNav } from "@/components/bottom-nav";
 import { ActiveTripBanner } from "@/components/active-trip-banner";
+import { OfflineBanner } from "@/components/offline-banner";
+import { InstallPrompt } from "@/components/install-prompt";
 import { Spinner } from "@/components/ui/spinner";
 
 // ============================================================
@@ -156,6 +158,9 @@ function AppContent() {
       <Header user={user!} />
       <ActiveTripBanner />
       <main className="flex-1 max-w-4xl w-full mx-auto p-4 md:p-6 lg:p-8 pb-24">
+        <div className="mb-4">
+          <InstallPrompt />
+        </div>
         <Suspense fallback={<PageFallback />}>
           <Switch>
             <Route path="/driver" component={DriverPage} />
@@ -181,9 +186,12 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
-          <AppContent />
-        </WouterRouter>
+        <div className="min-h-[100dvh] flex flex-col">
+          <OfflineBanner />
+          <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
+            <AppContent />
+          </WouterRouter>
+        </div>
         <Toaster />
       </TooltipProvider>
     </QueryClientProvider>
